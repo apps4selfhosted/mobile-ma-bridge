@@ -1,0 +1,36 @@
+# Mobile MA Bridge (unofficial): forwards Music Assistant player changes to
+# Apple's push service so the Mobile MA lock-screen session (iOS 27) stays
+# current while the app is asleep. One bridge per Music Assistant server.
+#
+#   cp .env.example .env    # set MA_URL and MA_TOKEN
+#   docker compose up -d --build
+#   docker compose logs -f
+#
+# Then enter http://<this host>:8090 as the bridge address in Mobile MA.
+services:
+  mobile-ma-bridge:
+    build: ./mobile_ma_bridge
+    container_name: mobile-ma-bridge
+    restart: unless-stopped
+    environment:
+      # Address of Music Assistant as seen from this container. If Music
+      # Assistant runs on the same Docker host (it usually uses host
+      # networking), http://host.docker.internal:8095 works thanks to the
+      # extra_hosts entry below; otherwise use the server's LAN address.
+      MA_URL: ${MA_URL:?Set MA_URL in .env, e.g. http://192.168.1.10:8095}
+      # Long-lived access token from the Music Assistant settings.
+      MA_TOKEN: ${MA_TOKEN:?Set MA_TOKEN in .env}
+      RELAY_URL: ${RELAY_URL:-https://push.hanold.online}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      # Keeps the relay channel and the registered sessions across restarts.
+      - bridge-data:/data
+    ports:
+      # The app registers its push tokens here. Home network only: do not
+      # forward this port to the internet, it has no login.
+      - "8090:8090"
+
+volumes:
+  bridge-data:

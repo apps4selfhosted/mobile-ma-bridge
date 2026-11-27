@@ -1,0 +1,31 @@
+configuration:
+  ma_url:
+    name: Music Assistant URL
+    description: >-
+      Address of your Music Assistant server as seen from this add-on, for
+      example http://192.168.1.10:8095. One bridge serves exactly one server.
+  ma_token:
+    name: Music Assistant token
+    description: >-
+      Long-lived access token created in the Music Assistant settings. The
+      bridge only reads players and queues.
+  relay_url:
+    name: Push relay
+    description: >-
+      Service that hands the session state to Apple's push service. Leave the
+      default unless you were told otherwise.
+  log_level:
+    name: Log level
+    description: Use debug only while tracking down a problem.
+  relay_apns_env:
+    name: Apple push environment
+    description: >-
+      Leave empty for App Store and TestFlight builds. Only development builds
+      installed from Xcode need sandbox.
+  local_player_id:
+    name: Player to ignore
+    description: >-
+      Player id of the iPhone's own Music Assistant player. It never starts a
+      session on its own lock screen. Optional.
+network:
+  8090/tcp: Token registration for the Mobile MA app (LAN only)

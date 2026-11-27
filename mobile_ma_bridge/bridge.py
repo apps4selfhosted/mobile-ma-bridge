@@ -1,0 +1,530 @@
+#!/usr/bin/env python3
+"""Brücke Music Assistant → APNs-Push-Relay für die Fernsitzung von Mobile MA (#738).
+
+Apples Modell (NowPlaying, iOS 27): Die Erweiterung der App lebt nur, solange die
+App wach ist. Damit die Karte auf Sperrbildschirm und Kontrollzentrum auch im
+Hintergrund aktuell bleibt, schickt ein Backend Pushes vom Typ `nowplaying`.
+Music Assistant kann das nicht — diese Brücke hört die MA-Ereignisse und
+reicht den Sitzungsstand an den Push-Relay (`POST /v1/session/<kanal>`).
+
+Verteilung: ein Image für Docker (Umgebungsvariablen) und für Home Assistant
+(Add-on-Optionen aus /data/options.json). Kanal und Secret beim Relay erzeugt
+die Brücke beim ersten Start selbst und legt sie neben dem Zustand ab.
+
+Ablauf:
+  1. App/Erweiterung melden Token hier an (`POST /v1/session`): Update-Token je
+     Sitzung (mit player_id) oder Push-to-Start-Token der App. Die Brücke
+     registriert sie beim Relay (Kind nowplaying / nowplaying_start).
+  2. Die Brücke hält eine WebSocket-Verbindung zum MA-Server, hört
+     player_updated / queue_updated / queue_time_updated und baut daraus die
+     Attribute der Sitzung (dieselben Felder wie `MARemoteSessionAttributes`).
+  3. Sichtbare Änderungen (Titel, Zustand, Dauer, Geräte) gehen als `update`
+     an den Relay; ohne laufende Sitzung startet ein spielender Player per
+     `start` eine neue (Push-to-Start). Pausiert der Player länger als
+     15 Minuten, endet die Sitzung (`end`).
+
+Abhängigkeiten: websockets, aiohttp (siehe requirements.txt).
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+import os
+import secrets
+import sys
+import time
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+import aiohttp
+import websockets
+from aiohttp import web
+
+log = logging.getLogger("bridge")
+
+BRIDGE_VERSION = "0.1.0"
+DEFAULT_RELAY_URL = "https://push.hanold.online"
+
+
+def _addon_options() -> dict:
+    """Home Assistant: Der Supervisor legt die Add-on-Optionen als JSON ab.
+    Unter Docker fehlt die Datei, dann gelten nur die Umgebungsvariablen."""
+    try:
+        data = json.loads(Path(os.environ.get("OPTIONS_PATH", "/data/options.json")).read_text())
+        return data if isinstance(data, dict) else {}
+    except Exception:
+        return {}
+
+
+_OPTIONS = _addon_options()
+
+
+def setting(name: str, default: str = "") -> str:
+    """Umgebungsvariable NAME, sonst Add-on-Option name, sonst der Standard."""
+    value = os.environ.get(name)
+    if value is None or value == "":
+        value = _OPTIONS.get(name.lower())
+    return str(value).strip() if value not in (None, "") else default
+
+
+MA_URL = setting("MA_URL").rstrip("/")
+MA_TOKEN = setting("MA_TOKEN")
+RELAY_URL = setting("RELAY_URL", DEFAULT_RELAY_URL).rstrip("/")
+CHANNEL_ID = setting("CHANNEL_ID")
+CHANNEL_SECRET = setting("CHANNEL_SECRET")
+RELAY_APP = setting("RELAY_APP", "mobilema")
+RELAY_APNS_ENV = setting("RELAY_APNS_ENV")  # "" = Standard des Relays
+LOCAL_PLAYER_ID = setting("LOCAL_PLAYER_ID")
+BRIDGE_LISTEN = setting("BRIDGE_LISTEN", "0.0.0.0:8090")
+STATE_PATH = Path(setting("STATE_PATH", "/data/state.json"))
+LOG_LEVEL = setting("LOG_LEVEL", "INFO").upper()
+PAUSE_GRACE = 15 * 60
+ELAPSED_TOLERANCE = 30.0  # Zeitticks erst ab so vielen Sekunden Abweichung pushen
+
+
+def iso(ts: float | None) -> str:
+    return datetime.fromtimestamp(ts if ts else time.time(), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---------------------------------------------------------------- Projektion
+
+def is_group(p: dict) -> bool:
+    t = (p.get("type") or "").lower()
+    return t in ("group", "sync_group") or bool(p.get("group_childs"))
+
+
+def device_kind(p: dict) -> str:
+    if is_group(p) or (p.get("type") or "").lower() == "stereo_pair":
+        return "speaker"
+    prov = (p.get("provider") or "").lower()
+    if prov in ("chromecast", "cast", "googlecast", "androidtv", "android_tv", "appletv"):
+        return "tv"
+    if prov in ("fully_kiosk", "fully"):
+        return "tablet"
+    if prov in ("iphone", "ios", "ma_ios"):
+        return "phone"
+    if prov in ("musicassistant", "ma_web", "web", "browser"):
+        return "web"
+    return "speaker"
+
+
+def device_level(p: dict) -> float | None:
+    raw = (p.get("group_volume") if is_group(p) else None) or p.get("volume_level")
+    if raw is None:
+        return None
+    return max(0.0, min(100.0, float(raw))) / 100.0
+
+
+def projection(p: dict) -> dict:
+    return {
+        "id": p["player_id"],
+        "name": p.get("name") or p["player_id"],
+        "kind": device_kind(p),
+        "volume": device_level(p),
+        "canSetVolume": "volume_set" in (p.get("supported_features") or []),
+    }
+
+
+def is_visible(p: dict) -> bool:
+    return bool(p.get("available", True)) and bool(p.get("enabled", True)) \
+        and not p.get("hide_in_ui", False) and not p.get("private", False)
+
+
+def thumb_image(media: dict | None) -> dict | None:
+    if not media:
+        return None
+    for img in ((media.get("metadata") or {}).get("images") or []):
+        if img.get("type") == "thumb":
+            return img
+    return None
+
+
+def attributes_for(session_id: str, player: dict, queue: dict | None, players: dict) -> dict | None:
+    """Sitzungsattribute für einen Player — nil, wenn nichts anzuzeigen ist."""
+    item = (queue or {}).get("current_item") or player.get("current_item")
+    if not item:
+        return None
+    media = item.get("media_item") or {}
+    title = media.get("name") or item.get("name")
+    if not title:
+        return None
+    artists = ", ".join(a.get("name", "") for a in (media.get("artists") or []) if a.get("name"))
+    album = (media.get("album") or {}).get("name")
+    duration = item.get("duration") or media.get("duration")
+    thumb = thumb_image(media) or thumb_image(media.get("album"))
+    proxy_id = (thumb or {}).get("proxy_id")
+    path = (thumb or {}).get("path")
+    if proxy_id:
+        artwork_key = f"proxy:{proxy_id}"
+    elif path:
+        artwork_key = f"url:{(thumb or {}).get('provider') or ''}|{path}"
+    else:
+        artwork_key = f"uri:{media.get('uri')}" if media.get("uri") else None
+    # Geräte: Mitglieder einer Gruppe, sonst der Player selbst.
+    members = [players[c] for c in (player.get("group_childs") or []) if c in players and is_visible(players[c])]
+    devices = [projection(m) for m in members] or [projection(player)]
+    elapsed = (queue or {}).get("elapsed_time")
+    anchored = (queue or {}).get("elapsed_time_last_updated")
+    return {
+        "id": session_id,
+        "playerId": player["player_id"],
+        "devices": devices,
+        "title": title,
+        "artist": artists or None,
+        "album": album,
+        "isPlaying": player.get("state") == "playing",
+        "elapsed": float(elapsed) if elapsed is not None else None,
+        "duration": float(duration) if duration else None,
+        "timestamp": iso(anchored),
+        "artworkKey": artwork_key,
+        "artworkFile": None,
+        "artworkPath": path,
+        "artworkProxyId": proxy_id,
+    }
+
+
+def visibly_changed(old: dict | None, new: dict) -> bool:
+    if old is None:
+        return True
+    keys = ("playerId", "devices", "title", "artist", "album", "isPlaying", "duration", "artworkKey")
+    if any(old.get(k) != new.get(k) for k in keys):
+        return True
+    return abs((old.get("elapsed") or 0) - (new.get("elapsed") or 0)) > ELAPSED_TOLERANCE
+
+
+# ---------------------------------------------------------------- Zustand
+
+class Bridge:
+    def __init__(self) -> None:
+        self.players: dict[str, dict] = {}
+        self.queues: dict[str, dict] = {}
+        self.server_id: str | None = None
+        # session_id -> {"player_id": str}; Sitzungen, deren Update-Token beim Relay liegt.
+        self.sessions: dict[str, dict] = {}
+        self.start_tokens = 0
+        self.last_sent: dict[str, dict] = {}
+        self.paused_since: dict[str, float] = {}
+        self.http: aiohttp.ClientSession | None = None
+        self.publish_task: asyncio.Task | None = None
+        self.ws = None
+        self.fetching: set[str] = set()
+        self.channel_id = CHANNEL_ID
+        self.channel_secret = CHANNEL_SECRET
+        self.load_state()
+        self.ensure_channel()
+
+    # -- Persistenz (Sitzung ↔ Player, damit ein Neustart der Brücke nichts vergisst)
+    def load_state(self) -> None:
+        try:
+            data = json.loads(STATE_PATH.read_text())
+            self.sessions = data.get("sessions", {})
+            self.start_tokens = int(data.get("start_tokens", 0))
+            self.stored_channel = data.get("channel") or {}
+        except Exception:
+            self.stored_channel = {}
+
+    def ensure_channel(self) -> None:
+        """Kanal beim Relay: vorgegeben (Umgebung), sonst der gespeicherte, sonst
+        ein neuer. Die erste Registrierung legt ihn beim Relay an und fixiert
+        das Secret — deshalb muss er Neustarts überleben."""
+        if self.channel_id and self.channel_secret:
+            return
+        if self.stored_channel.get("id") and self.stored_channel.get("secret"):
+            self.channel_id, self.channel_secret = self.stored_channel["id"], self.stored_channel["secret"]
+            return
+        self.channel_id, self.channel_secret = str(uuid.uuid4()), secrets.token_urlsafe(32)
+        self.stored_channel = {"id": self.channel_id, "secret": self.channel_secret}
+        # Ein neuer Kanal kennt die alten Anmeldungen nicht.
+        self.sessions, self.start_tokens = {}, 0
+        if not self.save_state():
+            log.warning("Kanal nicht gespeichert — ohne beständiges /data gehen die Anmeldungen bei jedem Neustart verloren")
+
+    def save_state(self) -> bool:
+        try:
+            STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
+            tmp = STATE_PATH.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"sessions": self.sessions, "start_tokens": self.start_tokens,
+                                       "channel": self.stored_channel}))
+            os.chmod(tmp, 0o600)  # enthält das Kanal-Secret und Push-Token
+            os.replace(tmp, STATE_PATH)
+            return True
+        except Exception as e:
+            log.warning("Zustand nicht gespeichert: %s", e)
+            return False
+
+    @property
+    def session_id(self) -> str:
+        return f"mobilema-{self.server_id}"
+
+    # -- Relay
+    async def relay_register(self, kind: str, token: str) -> int:
+        body = {"channel_id": self.channel_id, "channel_secret": self.channel_secret, "device_token": token,
+                "kind": kind, "app": RELAY_APP, "content_mode": "metadata"}
+        if RELAY_APNS_ENV:
+            body["environment"] = RELAY_APNS_ENV
+        async with self.http.post(f"{RELAY_URL}/v1/register", json=body) as r:
+            text = await r.text()
+            log.info("relay register kind=%s → %s %s", kind, r.status, text.strip()[:120])
+            return r.status
+
+    async def relay_session(self, event: str, attributes: dict) -> None:
+        body = {"channel_secret": self.channel_secret, "event": event, "attributes": attributes}
+        try:
+            async with self.http.post(f"{RELAY_URL}/v1/session/{self.channel_id}", json=body) as r:
+                text = await r.text()
+                log.info("push %s titel=%r spielt=%s → %s %s", event, attributes.get("title"),
+                         attributes.get("isPlaying"), r.status, text.strip()[:120])
+                if r.status == 404 and (self.sessions or self.start_tokens):
+                    # Der Relay räumt Kanäle ohne Gerät ab (abgelaufene Token, Neustart).
+                    # Anmeldungen vergessen, damit die nächste Meldung der App den Kanal
+                    # neu anlegt statt als „unchanged“ quittiert zu werden.
+                    log.warning("Relay kennt den Kanal nicht mehr — Anmeldungen verworfen, die App meldet sich neu")
+                    self.sessions, self.start_tokens = {}, 0
+                    self.last_sent.clear()
+                    self.save_state()
+        except Exception as e:
+            log.warning("push %s fehlgeschlagen: %s", event, e)
+
+    # -- Veröffentlichen
+    def schedule_publish(self) -> None:
+        if self.publish_task and not self.publish_task.done():
+            self.publish_task.cancel()
+        self.publish_task = asyncio.create_task(self._publish_later())
+
+    async def _publish_later(self) -> None:
+        await asyncio.sleep(0.5)
+        try:
+            await self.publish()
+        except Exception:
+            log.exception("publish fehlgeschlagen")
+
+    async def publish(self) -> None:
+        if not self.server_id:
+            return
+        now = time.time()
+        # Laufende Sitzungen (Update-Token bekannt) aktuell halten.
+        for sid, info in list(self.sessions.items()):
+            if sid != self.session_id:
+                continue
+            player = self.players.get(info.get("player_id", ""))
+            if not player:
+                continue
+            attrs = attributes_for(sid, player, self.queues.get(player["player_id"]), self.players)
+            if attrs is None:
+                attrs = dict(self.last_sent.get(sid) or {"id": sid, "playerId": player["player_id"], "devices": []})
+                attrs["isPlaying"] = False
+            if not attrs["isPlaying"]:
+                since = self.paused_since.setdefault(sid, now)
+                if now - since > PAUSE_GRACE:
+                    await self.relay_session("end", {"id": sid})
+                    self.sessions.pop(sid, None)
+                    self.last_sent.pop(sid, None)
+                    self.paused_since.pop(sid, None)
+                    self.save_state()
+                    continue
+            else:
+                self.paused_since.pop(sid, None)
+            if visibly_changed(self.last_sent.get(sid), attrs):
+                await self.relay_session("update", attrs)
+                self.last_sent[sid] = attrs
+        # Push-to-Start: keine laufende Sitzung, aber ein fremder Player spielt.
+        # Nur bei SICHTBARER Änderung (Titel, Zustand, …) — Position und
+        # Zeitstempel ändern sich mit jedem Stand.
+        if self.start_tokens and self.session_id not in self.sessions:
+            playing = [p for p in self.players.values()
+                       if p.get("state") == "playing" and is_visible(p) and p["player_id"] != LOCAL_PLAYER_ID
+                       and (p.get("active_source") in (None, "", p["player_id"]))]
+            log.debug("publish: keine Sitzung, spielend=%s", [p.get("name") for p in playing])
+            if playing:
+                p = playing[0]
+                attrs = attributes_for(self.session_id, p, self.queues.get(p["player_id"]), self.players)
+                if attrs is None:
+                    log.info("publish: %s spielt, aber keine Attribute (queue bekannt=%s)", p.get("name"), p["player_id"] in self.queues)
+                elif visibly_changed(self.last_sent.get("start"), attrs):
+                    await self.relay_session("start", attrs)
+                    self.last_sent["start"] = attrs
+
+    # -- MA
+    async def ma_loop(self) -> None:
+        url = MA_URL.replace("http://", "ws://").replace("https://", "wss://") + "/ws"
+        delay = 1
+        while True:
+            try:
+                async with websockets.connect(url, max_size=16 * 1024 * 1024) as ws:
+                    info = json.loads(await ws.recv())
+                    self.server_id = info.get("server_id")
+                    log.info("MA verbunden version=%s server=%s", info.get("server_version"), self.server_id)
+                    await self.command(ws, "auth", {"token": MA_TOKEN})
+                    self.ws = ws
+                    await self.load_state_from_ma(ws)
+                    delay = 1
+                    async for raw in ws:
+                        self.handle(json.loads(raw))
+            except Exception as e:
+                log.warning("MA-Verbindung: %s — neuer Versuch in %ss", e, delay)
+            self.ws = None
+            await asyncio.sleep(delay)
+            delay = min(30, delay * 2)
+
+    async def command(self, ws, command: str, args: dict | None = None) -> dict:
+        mid = str(uuid.uuid4())
+        await ws.send(json.dumps({"message_id": mid, "command": command, "args": args or {}}))
+        parts: list = []
+        while True:
+            msg = json.loads(await ws.recv())
+            if msg.get("message_id") != mid:
+                if "event" in msg:
+                    self.handle(msg)
+                continue
+            if msg.get("error_code") is not None:
+                raise RuntimeError(f"{command}: {msg.get('details')}")
+            result = msg.get("result")
+            if msg.get("partial"):
+                parts.extend(result or [])
+                continue
+            if parts:
+                parts.extend(result or [])
+                return parts
+            return result
+
+    async def load_state_from_ma(self, ws) -> None:
+        players = await self.command(ws, "players/all", {"return_disabled": True}) or []
+        self.players = {p["player_id"]: p for p in players}
+        for p in players:
+            if p.get("state") in ("playing", "paused"):
+                try:
+                    q = await self.command(ws, "player_queues/get", {"queue_id": p["player_id"]})
+                    if q and q.get("queue_id"):
+                        self.queues[q["queue_id"]] = q
+                except Exception as e:
+                    log.debug("queue %s: %s", p["player_id"], e)
+        log.info("Zustand: %d Player, %d Queues", len(self.players), len(self.queues))
+        self.schedule_publish()
+
+    def ensure_queue(self, player_id: str) -> None:
+        """Spielender Player ohne bekannte Warteschlange: nachladen. Sonst bliebe
+        die Brücke blind, bis der Server von sich aus queue_updated schickt
+        (28.09.: nach einem Neustart kam nur queue_time_updated, das ohne
+        bekannte Warteschlange verworfen wurde)."""
+        if player_id in self.queues or player_id in self.fetching or not self.ws:
+            return
+        p = self.players.get(player_id)
+        if not p or p.get("state") not in ("playing", "paused"):
+            return
+        self.fetching.add(player_id)
+
+        async def fetch():
+            try:
+                q = await self.command(self.ws, "player_queues/get", {"queue_id": player_id})
+                if q and q.get("queue_id"):
+                    self.queues[q["queue_id"]] = q
+                    log.info("Warteschlange nachgeladen: %s", q["queue_id"])
+                    self.schedule_publish()
+            except Exception as e:
+                log.debug("queue %s: %s", player_id, e)
+            finally:
+                self.fetching.discard(player_id)
+        asyncio.create_task(fetch())
+
+    def handle(self, msg: dict) -> None:
+        ev = msg.get("event")
+        data = msg.get("data")
+        oid = msg.get("object_id")
+        if ev in ("player_updated", "player_added") and isinstance(data, dict) and data.get("player_id"):
+            cached = self.players.get(data["player_id"], {})
+            merged = dict(cached)
+            merged.update(data)
+            self.players[data["player_id"]] = merged
+            self.ensure_queue(data["player_id"])
+            self.schedule_publish()
+        elif ev == "player_removed" and oid:
+            self.players.pop(oid, None)
+            self.queues.pop(oid, None)
+            self.schedule_publish()
+        elif ev == "queue_updated" and isinstance(data, dict) and data.get("queue_id"):
+            self.queues[data["queue_id"]] = data
+            log.info("queue_updated %s: %s", data["queue_id"][:10], ((data.get("current_item") or {}).get("name") or "-"))
+            self.schedule_publish()
+        elif ev == "queue_time_updated" and oid and isinstance(data, (int, float)):
+            if oid not in self.queues:
+                self.ensure_queue(oid)
+                return
+            self.queues[oid]["elapsed_time"] = float(data)
+            self.queues[oid]["elapsed_time_last_updated"] = time.time()
+            self.schedule_publish()
+
+    # -- HTTP (App / Erweiterung)
+    async def handle_session(self, request: web.Request) -> web.Response:
+        try:
+            body = await request.json()
+        except Exception:
+            return web.json_response({"error": "ungültiges JSON"}, status=400)
+        kind = body.get("kind")
+        token = (body.get("token") or "").lower()
+        if kind not in ("update", "start") or not token:
+            return web.json_response({"error": "kind (update|start) und token nötig"}, status=400)
+        if kind == "update":
+            sid, pid = body.get("session_id"), body.get("player_id")
+            if not sid or not pid:
+                return web.json_response({"error": "session_id und player_id nötig"}, status=400)
+            bekannt = self.sessions.get(sid) or {}
+            if bekannt.get("player_id") == pid and bekannt.get("token") == token:
+                # Dieselbe Anmeldung nach jedem Wecken (die Erweiterung startet je
+                # Push neu). Kein erneuter Push, sonst weckt er die Erweiterung, die
+                # sich neu meldet, worauf wieder ein Push folgt — jede Minute (28.09.).
+                return web.json_response({"ok": True, "unchanged": True})
+            try:
+                status = await self.relay_register("nowplaying", token)
+            except Exception as e:
+                return web.json_response({"error": f"Relay nicht erreichbar: {e}"}, status=502)
+            if status != 204:
+                return web.json_response({"error": f"Relay {status}"}, status=502)
+            self.sessions[sid] = {"player_id": pid, "token": token}
+            self.last_sent.pop(sid, None)  # nächster Stand geht sicher raus
+            log.info("Sitzung %s folgt Player %s", sid, pid)
+        else:
+            try:
+                status = await self.relay_register("nowplaying_start", token)
+            except Exception as e:
+                return web.json_response({"error": f"Relay nicht erreichbar: {e}"}, status=502)
+            if status != 204:
+                return web.json_response({"error": f"Relay {status}"}, status=502)
+            self.start_tokens = 1
+        self.save_state()
+        self.schedule_publish()
+        return web.json_response({"ok": True})
+
+    async def handle_health(self, request: web.Request) -> web.Response:
+        # Ohne Token: der Endpunkt ist im Heimnetz offen.
+        return web.json_response({"ok": True, "version": BRIDGE_VERSION, "server": self.server_id,
+                                  "connected": self.ws is not None, "players": len(self.players),
+                                  "sessions": {sid: info.get("player_id") for sid, info in self.sessions.items()},
+                                  "startTokens": self.start_tokens})
+
+
+async def main() -> None:
+    logging.basicConfig(level=getattr(logging, LOG_LEVEL, logging.INFO), format="%(asctime)s %(levelname)s %(message)s")
+    if not (MA_URL and MA_TOKEN):
+        log.error("MA_URL und MA_TOKEN sind Pflicht (Docker: Umgebungsvariablen, Home Assistant: Add-on-Konfiguration)")
+        sys.exit(2)
+    if not MA_URL.startswith(("http://", "https://")):
+        log.error("MA_URL muss mit http:// oder https:// beginnen: %s", MA_URL)
+        sys.exit(2)
+    bridge = Bridge()
+    bridge.http = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15))
+    app = web.Application()
+    app.router.add_post("/v1/session", bridge.handle_session)
+    app.router.add_get("/healthz", bridge.handle_health)
+    host, port = BRIDGE_LISTEN.rsplit(":", 1)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, host or "0.0.0.0", int(port)).start()
+    log.info("Brücke %s hört auf %s, MA %s, Relay %s, Kanal %s…", BRIDGE_VERSION, BRIDGE_LISTEN, MA_URL, RELAY_URL,
+             bridge.channel_id[:8])
+    await bridge.ma_loop()
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

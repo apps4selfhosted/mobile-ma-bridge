@@ -1,0 +1,7 @@
+# Changelog
+
+## 0.1.0
+
+- First packaged version: Home Assistant add-on and Docker image from the same source.
+- The bridge creates and keeps its relay channel itself.
+- Health endpoint no longer lists push tokens.

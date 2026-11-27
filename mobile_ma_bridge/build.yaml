@@ -1,0 +1,6 @@
+# Basis-Image je Architektur für den Bau durch den Supervisor.
+# python:3.12-alpine ist ein Multi-Arch-Image; s6/bashio werden nicht gebraucht
+# (config.yaml: init: false, die Brücke liest /data/options.json selbst).
+build_from:
+  aarch64: python:3.12-alpine
+  amd64: python:3.12-alpine

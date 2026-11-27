@@ -1,0 +1,78 @@
+# Mobile MA Bridge
+
+Unofficial. Mobile MA is an independent app for Music Assistant and is not
+affiliated with the Music Assistant project or the Open Home Foundation.
+
+## What it does
+
+On iOS 27, Mobile MA can show the Music Assistant player you control as a
+system session on the lock screen and in Control Center, with a volume slider
+for every speaker in the group. iOS freezes the app shortly after you put the
+phone away, and from then on only a push from Apple can refresh that session.
+
+Music Assistant cannot send Apple pushes. This bridge listens to your Music
+Assistant server and forwards title, playback state and the speaker list to a
+push relay, which hands them to Apple.
+
+```
+Music Assistant ──events──▶ Bridge ──HTTPS──▶ Push relay ──▶ Apple ──▶ iPhone
+                              ▲
+                              └── Mobile MA registers its push tokens (LAN)
+```
+
+## Status: preview
+
+The matching setting in Mobile MA is not public yet. Until it is, this add-on
+is only useful for testers who were given access.
+
+## Setup
+
+1. In Music Assistant, create a long-lived access token (Settings, your user
+   profile). A separate user for the bridge is a good idea.
+2. Open the **Configuration** tab of this add-on and enter:
+   - **Music Assistant URL**: for example `http://192.168.1.10:8095`. If Music
+     Assistant runs as an add-on on the same machine, use the IP address of
+     your Home Assistant host.
+   - **Music Assistant token**: the token from step 1.
+3. Start the add-on and check the **Log** tab. A line starting with
+   `MA verbunden` means the bridge reached your server.
+4. In Mobile MA, enter the bridge address: `http://<Home Assistant IP>:8090`.
+
+The bridge creates its relay channel on first start and keeps it in the
+add-on's data folder. There is nothing to copy by hand.
+
+## Good to know
+
+- **One bridge per Music Assistant server.** Run a second instance for a
+  second server.
+- **Delivery is up to Apple.** With the app asleep, a change usually shows up
+  within 20 seconds, sometimes only after up to 3 minutes. With the app open it
+  is immediate.
+- **Artwork and controls away from home** need a Music Assistant address that
+  is reachable from outside your network. Without one, title and artist still
+  arrive through the push; artwork stays as it was.
+- **Port 8090 is meant for your home network.** Do not forward it to the
+  internet. It accepts push tokens from the app and has no login.
+
+## Privacy
+
+The bridge sends the following to the push relay for every visible change:
+title, artist, album, duration and position, the names and volume levels of
+the speakers in the session, and the artwork reference. The relay passes this
+on to Apple's push service and does not store it. What the relay stores is the
+push token of your device together with the bridge's channel id.
+
+Your Music Assistant token never leaves the bridge.
+
+## Troubleshooting
+
+| Log line | Meaning |
+|---|---|
+| `MA_URL und MA_TOKEN sind Pflicht` | Configuration is incomplete. |
+| `MA-Verbindung: … neuer Versuch` | Server not reachable, or the token was rejected. |
+| `relay register … → 400` | The relay does not accept Mobile MA registrations (wrong relay address). |
+| `push update … → 202` | A push was handed to the relay. |
+| `Relay kennt den Kanal nicht mehr` | The relay dropped the channel; open Mobile MA once so it registers again. |
+
+`http://<Home Assistant IP>:8090/healthz` shows whether the bridge is
+connected and how many sessions it serves.
