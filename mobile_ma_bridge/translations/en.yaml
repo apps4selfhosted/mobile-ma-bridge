@@ -9,11 +9,6 @@ configuration:
     description: >-
       Long-lived access token created in the Music Assistant settings. The
       bridge only reads players and queues.
-  relay_url:
-    name: Push relay
-    description: >-
-      Service that hands the session state to Apple's push service. Leave the
-      default unless you were told otherwise.
   log_level:
     name: Log level
     description: Use debug only while tracking down a problem.

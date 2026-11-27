@@ -9,11 +9,6 @@ configuration:
     description: >-
       Langlebiges Zugriffstoken aus den Einstellungen von Music Assistant. Die
       Brücke liest nur Player und Warteschlangen.
-  relay_url:
-    name: Push-Relay
-    description: >-
-      Dienst, der den Sitzungsstand an Apples Push-Dienst übergibt. Die
-      Voreinstellung nur ändern, wenn du dazu aufgefordert wirst.
   log_level:
     name: Protokollstufe
     description: debug nur bei der Fehlersuche verwenden.

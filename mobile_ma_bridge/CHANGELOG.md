@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- The push relay is fixed and no longer a setting.
+- Icon and logo.
+
 ## 0.1.0
 
 - First packaged version: Home Assistant add-on and Docker image from the same source.

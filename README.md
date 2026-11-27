@@ -36,7 +36,6 @@ Then enter `http://<Docker host>:8090` as the bridge address in Mobile MA.
 |---|---|---|
 | `MA_URL` | yes | Music Assistant as seen from the container, e.g. `http://192.168.1.10:8095` |
 | `MA_TOKEN` | yes | Long-lived access token from the Music Assistant settings |
-| `RELAY_URL` | no | Push relay, default `https://push.hanold.online` |
 | `LOG_LEVEL` | no | `DEBUG`, `INFO` (default), `WARNING`, `ERROR` |
 | `RELAY_APNS_ENV` | no | `sandbox` only for development builds installed from Xcode |
 | `LOCAL_PLAYER_ID` | no | Player id of the iPhone's own player, never starts a session |

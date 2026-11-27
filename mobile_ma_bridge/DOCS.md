@@ -70,7 +70,7 @@ Your Music Assistant token never leaves the bridge.
 |---|---|
 | `MA_URL und MA_TOKEN sind Pflicht` | Configuration is incomplete. |
 | `MA-Verbindung: … neuer Versuch` | Server not reachable, or the token was rejected. |
-| `relay register … → 400` | The relay does not accept Mobile MA registrations (wrong relay address). |
+| `relay register … → 400` | The push relay did not accept the registration. |
 | `push update … → 202` | A push was handed to the relay. |
 | `Relay kennt den Kanal nicht mehr` | The relay dropped the channel; open Mobile MA once so it registers again. |
 

@@ -44,7 +44,7 @@ from aiohttp import web
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.0"
+BRIDGE_VERSION = "0.1.1"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -71,7 +71,10 @@ def setting(name: str, default: str = "") -> str:
 
 MA_URL = setting("MA_URL").rstrip("/")
 MA_TOKEN = setting("MA_TOKEN")
-RELAY_URL = setting("RELAY_URL", DEFAULT_RELAY_URL).rstrip("/")
+# Der Relay ist fest und keine Einstellung für Nutzer (Sven, 27.11.2026): keine
+# Add-on-Option, nicht in compose.yaml. Nur der Testaufbau mit eigenem Relay
+# (compose.dev.yaml) setzt die Umgebungsvariable.
+RELAY_URL = (os.environ.get("RELAY_URL") or DEFAULT_RELAY_URL).strip().rstrip("/")
 CHANNEL_ID = setting("CHANNEL_ID")
 CHANNEL_SECRET = setting("CHANNEL_SECRET")
 RELAY_APP = setting("RELAY_APP", "mobilema")

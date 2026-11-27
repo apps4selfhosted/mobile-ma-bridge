@@ -1,5 +1,5 @@
 name: Mobile MA Bridge
-version: "0.1.0"
+version: "0.1.1"
 slug: mobile_ma_bridge
 url: https://github.com/sven-debug/mobile_ma_bridge
 description: >-
@@ -19,12 +19,10 @@ watchdog: http://[HOST]:[PORT:8090]/healthz
 options:
   ma_url: null
   ma_token: null
-  relay_url: https://push.hanold.online
   log_level: info
 schema:
   ma_url: url
   ma_token: password
-  relay_url: url
   log_level: list(debug|info|warning|error)
   relay_apns_env: list(production|sandbox)?
   local_player_id: str?
