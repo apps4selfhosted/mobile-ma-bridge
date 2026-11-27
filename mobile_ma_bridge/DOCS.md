@@ -20,23 +20,49 @@ Music Assistant ──events──▶ Bridge ──HTTPS──▶ Push relay ─
                               └── Mobile MA registers its push tokens (LAN)
 ```
 
-## Status: preview
+## What you need
 
-The matching setting in Mobile MA is not public yet. Until it is, this add-on
-is only useful for testers who were given access.
+- An iPhone or iPad with iOS 27 and Mobile MA 4.9 or later
+- Mobile MA Unlimited (Remote Session is an Unlimited feature)
+- Your own Music Assistant server
+
+The full step-by-step guide in nine languages:
+https://www.mobile-ma.app/en/remote-session/
 
 ## Setup
 
-1. In Music Assistant, create a long-lived access token (Settings, your user
-   profile). A separate user for the bridge is a good idea.
-2. Open the **Configuration** tab of this add-on and enter:
-   - **Music Assistant URL**: for example `http://192.168.1.10:8095`. If Music
-     Assistant runs as an add-on on the same machine, use the IP address of
-     your Home Assistant host.
-   - **Music Assistant token**: the token from step 1.
-3. Start the add-on and check the **Log** tab. A line starting with
-   `MA verbunden` means the bridge reached your server.
-4. In Mobile MA, enter the bridge address: `http://<Home Assistant IP>:8090`.
+### 1. Create a token in Music Assistant
+
+Open Music Assistant, go to Settings › Users and create a long-lived access
+token. Copy it. A separate user for the bridge is a good idea. The bridge only
+reads players and queues.
+
+### 2. Configure and start the bridge
+
+Open the **Configuration** tab of this app and enter:
+
+- **Music Assistant URL**: for example `http://192.168.1.10:8095`. If Music
+  Assistant runs as an app on the same machine, use the IP address of your
+  Home Assistant host.
+- **Music Assistant token**: the token from step 1.
+
+Save, start the app and open the **Log** tab. A line starting with
+`MA verbunden` means the bridge reached your server.
+
+### 3. Connect Mobile MA
+
+On your iPhone, open Mobile MA › Settings › **Remote Session** and switch it
+on. Tap **Search for Bridge**. Mobile MA asks the machine your Music Assistant
+server runs on and picks up the bridge if it belongs to that server.
+
+Nothing found? The bridge probably runs on a different machine than Music
+Assistant. Enter its address by hand: `http://<Home Assistant IP>:8090`.
+
+### 4. Try it
+
+Start playback on one of your players, then lock the iPhone. The player shows
+up on the Lock Screen with a volume slider for every speaker. Skip a track
+from somewhere else: the Lock Screen follows without you opening the app.
 
 The bridge creates its relay channel on first start and keeps it in the
 add-on's data folder. There is nothing to copy by hand.

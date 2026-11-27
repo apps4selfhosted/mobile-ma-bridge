@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.2
+
+- The repository moved to github.com/apps4selfhosted/mobile-ma-bridge.
+- Setup guide for Mobile MA 4.9: Settings › Remote Session finds the bridge by itself.
+
 ## 0.1.1
 
 - The push relay is fixed and no longer a setting.

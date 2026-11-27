@@ -1,7 +1,7 @@
 name: Mobile MA Bridge
-version: "0.1.1"
+version: "0.1.2"
 slug: mobile_ma_bridge
-url: https://github.com/sven-debug/mobile_ma_bridge
+url: https://github.com/apps4selfhosted/mobile-ma-bridge
 description: >-
   Unofficial companion for the Mobile MA app: keeps the iOS lock-screen
   session for Music Assistant players up to date while the app is asleep.

@@ -1,4 +1,4 @@
 # Home Assistant add-on repository: add this repository's URL in the add-on store.
 name: Mobile MA add-ons
-url: https://github.com/sven-debug/mobile_ma_bridge
+url: https://github.com/apps4selfhosted/mobile-ma-bridge
 maintainer: Apps4Selfhosted

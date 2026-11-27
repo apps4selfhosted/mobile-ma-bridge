@@ -9,28 +9,34 @@ while the app is asleep. It runs next to your server, either as a Home
 Assistant app (add-on) or as a Docker container. One bridge serves one Music
 Assistant server.
 
-**Status: preview.** The matching setting in Mobile MA is not public yet.
+You need an iPhone or iPad with iOS 27, Mobile MA 4.9 or later with Mobile MA
+Unlimited, and your own Music Assistant server. The full step-by-step guide in
+nine languages: https://www.mobile-ma.app/en/remote-session/
 
 ## Home Assistant app (add-on)
 
 1. Settings › Apps (called Add-ons before 2026.2) › store › ⋮ › Repositories: add
-   `https://github.com/sven-debug/mobile_ma_bridge`.
+   `https://github.com/apps4selfhosted/mobile-ma-bridge`.
 2. Install **Mobile MA Bridge**, fill in the Music Assistant URL and token on
    the Configuration tab, start it.
-3. Enter `http://<Home Assistant IP>:8090` as the bridge address in Mobile MA.
+3. In Mobile MA, open Settings › Remote Session, switch it on and tap
+   **Search for Bridge**. If nothing is found, enter
+   `http://<Home Assistant IP>:8090` by hand.
 
 Details: [mobile_ma_bridge/DOCS.md](mobile_ma_bridge/DOCS.md).
 
 ## Docker Compose
 
 ```bash
-git clone https://github.com/sven-debug/mobile_ma_bridge.git && cd mobile_ma_bridge
+git clone https://github.com/apps4selfhosted/mobile-ma-bridge.git && cd mobile-ma-bridge
 cp .env.example .env        # set MA_URL and MA_TOKEN
 docker compose up -d --build
 docker compose logs -f
 ```
 
-Then enter `http://<Docker host>:8090` as the bridge address in Mobile MA.
+Then open Settings › Remote Session in Mobile MA, switch it on and tap
+**Search for Bridge**. If nothing is found, enter `http://<Docker host>:8090`
+by hand.
 
 | Variable | Required | Meaning |
 |---|---|---|

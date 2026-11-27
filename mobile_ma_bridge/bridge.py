@@ -44,7 +44,7 @@ from aiohttp import web
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.1"
+BRIDGE_VERSION = "0.1.2"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 

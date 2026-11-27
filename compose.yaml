@@ -6,7 +6,8 @@
 #   docker compose up -d --build
 #   docker compose logs -f
 #
-# Then enter http://<this host>:8090 as the bridge address in Mobile MA.
+# Then open Settings > Remote Session in Mobile MA and tap "Search for Bridge"
+# (or enter http://<this host>:8090 by hand).
 services:
   mobile-ma-bridge:
     build: ./mobile_ma_bridge
