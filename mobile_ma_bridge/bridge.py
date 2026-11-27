@@ -44,7 +44,7 @@ from aiohttp import web
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.2"
+BRIDGE_VERSION = "0.1.3"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -521,7 +521,9 @@ async def main() -> None:
     app.router.add_post("/v1/session", bridge.handle_session)
     app.router.add_get("/healthz", bridge.handle_health)
     host, port = BRIDGE_LISTEN.rsplit(":", 1)
-    runner = web.AppRunner(app)
+    # Kein Zugriffsprotokoll: Der Healthcheck fragt alle 30 Sekunden und füllte
+    # sonst das Protokoll. Anmeldungen der App protokolliert handle_session selbst.
+    runner = web.AppRunner(app, access_log=None)
     await runner.setup()
     await web.TCPSite(runner, host or "0.0.0.0", int(port)).start()
     log.info("Brücke %s hört auf %s, MA %s, Relay %s, Kanal %s…", BRIDGE_VERSION, BRIDGE_LISTEN, MA_URL, RELAY_URL,

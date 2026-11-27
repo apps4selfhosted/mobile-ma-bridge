@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.3
+
+- The log no longer fills up with health check requests.
+
 ## 0.1.2
 
 - The repository moved to github.com/apps4selfhosted/mobile-ma-bridge.
