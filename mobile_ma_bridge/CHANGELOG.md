@@ -5,3 +5,4 @@
 - First packaged version: Home Assistant add-on and Docker image from the same source.
 - The bridge creates and keeps its relay channel itself.
 - Health endpoint no longer lists push tokens.
+- Base image is pinned in the Dockerfile so the build works with current Supervisor versions.

@@ -6,14 +6,14 @@ affiliated with the Music Assistant project or the Open Home Foundation.
 The bridge forwards player changes from your Music Assistant server to Apple's
 push service, so the lock-screen session of Mobile MA (iOS 27) stays current
 while the app is asleep. It runs next to your server, either as a Home
-Assistant add-on or as a Docker container. One bridge serves one Music
+Assistant app (add-on) or as a Docker container. One bridge serves one Music
 Assistant server.
 
 **Status: preview.** The matching setting in Mobile MA is not public yet.
 
-## Home Assistant add-on
+## Home Assistant app (add-on)
 
-1. Settings › Add-ons › Add-on Store › ⋮ › Repositories: add
+1. Settings › Apps (called Add-ons before 2026.2) › store › ⋮ › Repositories: add
    `https://github.com/sven-debug/mobile_ma_bridge`.
 2. Install **Mobile MA Bridge**, fill in the Music Assistant URL and token on
    the Configuration tab, start it.
