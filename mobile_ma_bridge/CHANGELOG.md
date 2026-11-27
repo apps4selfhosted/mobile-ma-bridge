@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.4
+
+- No more repeated pushes while a track simply keeps playing; only seeking or a restart of the track sends a new position.
+
 ## 0.1.3
 
 - The log no longer fills up with health check requests.

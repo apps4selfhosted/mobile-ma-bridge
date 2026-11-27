@@ -44,7 +44,7 @@ from aiohttp import web
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.3"
+BRIDGE_VERSION = "0.1.4"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -194,7 +194,29 @@ def visibly_changed(old: dict | None, new: dict) -> bool:
     keys = ("playerId", "devices", "title", "artist", "album", "isPlaying", "duration", "artworkKey")
     if any(old.get(k) != new.get(k) for k in keys):
         return True
-    return abs((old.get("elapsed") or 0) - (new.get("elapsed") or 0)) > ELAPSED_TOLERANCE
+    # Position: beide Stände auf denselben Augenblick hochrechnen. Läuft der
+    # Titel einfach weiter, ist das keine Änderung — das iPhone zählt selbst
+    # (27.11.2026: der Vergleich der rohen Positionen pushte alle zwei Minuten).
+    # Nur Spulen oder ein Neustart des Titels weicht ab.
+    now = time.time()
+    a, b = position_at(old, now), position_at(new, now)
+    if a is None and b is None:
+        return False
+    return abs((a or 0) - (b or 0)) > ELAPSED_TOLERANCE
+
+
+def position_at(attrs: dict, moment: float) -> float | None:
+    """Wiedergabeposition eines Sitzungsstands zum Zeitpunkt `moment`."""
+    elapsed = attrs.get("elapsed")
+    if elapsed is None:
+        return None
+    if not attrs.get("isPlaying"):
+        return float(elapsed)
+    try:
+        anchor = datetime.strptime(attrs["timestamp"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (KeyError, TypeError, ValueError):
+        return float(elapsed)
+    return float(elapsed) + (moment - anchor)
 
 
 # ---------------------------------------------------------------- Zustand
