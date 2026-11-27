@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.5
+
+- Push tokens of ended sessions are removed from the relay instead of piling up; a full channel is replaced automatically.
+
 ## 0.1.4
 
 - No more repeated pushes while a track simply keeps playing; only seeking or a restart of the track sends a new position.

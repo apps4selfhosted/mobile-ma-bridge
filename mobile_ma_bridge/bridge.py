@@ -44,7 +44,7 @@ from aiohttp import web
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.4"
+BRIDGE_VERSION = "0.1.5"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -228,7 +228,9 @@ class Bridge:
         self.server_id: str | None = None
         # session_id -> {"player_id": str}; Sitzungen, deren Update-Token beim Relay liegt.
         self.sessions: dict[str, dict] = {}
-        self.start_tokens = 0
+        # Push-to-Start-Token der App ("" = keines). Eine Brücke bedient ein Gerät
+        # je Server-Kennung; meldet sich ein zweites, löst es das erste ab.
+        self.start_token = ""
         self.last_sent: dict[str, dict] = {}
         self.paused_since: dict[str, float] = {}
         self.http: aiohttp.ClientSession | None = None
@@ -245,7 +247,7 @@ class Bridge:
         try:
             data = json.loads(STATE_PATH.read_text())
             self.sessions = data.get("sessions", {})
-            self.start_tokens = int(data.get("start_tokens", 0))
+            self.start_token = str(data.get("start_token") or "")
             self.stored_channel = data.get("channel") or {}
         except Exception:
             self.stored_channel = {}
@@ -262,7 +264,7 @@ class Bridge:
         self.channel_id, self.channel_secret = str(uuid.uuid4()), secrets.token_urlsafe(32)
         self.stored_channel = {"id": self.channel_id, "secret": self.channel_secret}
         # Ein neuer Kanal kennt die alten Anmeldungen nicht.
-        self.sessions, self.start_tokens = {}, 0
+        self.sessions, self.start_token = {}, ""
         if not self.save_state():
             log.warning("Kanal nicht gespeichert — ohne beständiges /data gehen die Anmeldungen bei jedem Neustart verloren")
 
@@ -270,7 +272,7 @@ class Bridge:
         try:
             STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
             tmp = STATE_PATH.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"sessions": self.sessions, "start_tokens": self.start_tokens,
+            tmp.write_text(json.dumps({"sessions": self.sessions, "start_token": self.start_token,
                                        "channel": self.stored_channel}))
             os.chmod(tmp, 0o600)  # enthält das Kanal-Secret und Push-Token
             os.replace(tmp, STATE_PATH)
@@ -294,6 +296,37 @@ class Bridge:
             log.info("relay register kind=%s → %s %s", kind, r.status, text.strip()[:120])
             return r.status
 
+    async def relay_unregister(self, token: str) -> None:
+        """Ein abgelöstes Token beim Relay abmelden. Jede neue Sitzung bringt ein
+        neues Token; ohne Abmelden sammeln sie sich im Kanal, bis der Relay bei
+        zehn Geräten keine Anmeldung mehr annimmt (27.11.2026: sechs Token in
+        fünf Minuten)."""
+        body = {"channel_id": self.channel_id, "channel_secret": self.channel_secret, "device_token": token}
+        try:
+            async with self.http.post(f"{RELAY_URL}/v1/unregister", json=body) as r:
+                log.info("relay unregister → %s", r.status)
+        except Exception as e:
+            log.warning("relay unregister fehlgeschlagen: %s", e)
+
+    def rotate_channel(self) -> None:
+        """Neuer Kanal, wenn der alte voll ist (Geräte-Limit des Relays): Die
+        alten Token kennt die Brücke nicht mehr, abmelden kann sie sie nicht.
+        Nur für selbst erzeugte Kanäle — ein vorgegebener bleibt."""
+        self.channel_id, self.channel_secret = str(uuid.uuid4()), secrets.token_urlsafe(32)
+        self.stored_channel = {"id": self.channel_id, "secret": self.channel_secret}
+        self.sessions, self.start_token = {}, ""
+        self.last_sent.clear()
+        self.save_state()
+        log.warning("Kanal beim Relay war voll — neuer Kanal %s…, die App meldet sich neu", self.channel_id[:8])
+
+    async def register_token(self, kind: str, token: str) -> int:
+        """Anmelden; ist der selbst erzeugte Kanal voll (409), einmal mit neuem Kanal."""
+        status = await self.relay_register(kind, token)
+        if status == 409 and not (CHANNEL_ID and CHANNEL_SECRET):
+            self.rotate_channel()
+            status = await self.relay_register(kind, token)
+        return status
+
     async def relay_session(self, event: str, attributes: dict) -> None:
         body = {"channel_secret": self.channel_secret, "event": event, "attributes": attributes}
         try:
@@ -301,12 +334,12 @@ class Bridge:
                 text = await r.text()
                 log.info("push %s titel=%r spielt=%s → %s %s", event, attributes.get("title"),
                          attributes.get("isPlaying"), r.status, text.strip()[:120])
-                if r.status == 404 and (self.sessions or self.start_tokens):
+                if r.status == 404 and (self.sessions or self.start_token):
                     # Der Relay räumt Kanäle ohne Gerät ab (abgelaufene Token, Neustart).
                     # Anmeldungen vergessen, damit die nächste Meldung der App den Kanal
                     # neu anlegt statt als „unchanged“ quittiert zu werden.
                     log.warning("Relay kennt den Kanal nicht mehr — Anmeldungen verworfen, die App meldet sich neu")
-                    self.sessions, self.start_tokens = {}, 0
+                    self.sessions, self.start_token = {}, ""
                     self.last_sent.clear()
                     self.save_state()
         except Exception as e:
@@ -357,7 +390,7 @@ class Bridge:
         # Push-to-Start: keine laufende Sitzung, aber ein fremder Player spielt.
         # Nur bei SICHTBARER Änderung (Titel, Zustand, …) — Position und
         # Zeitstempel ändern sich mit jedem Stand.
-        if self.start_tokens and self.session_id not in self.sessions:
+        if self.start_token and self.session_id not in self.sessions:
             playing = [p for p in self.players.values()
                        if p.get("state") == "playing" and is_visible(p) and p["player_id"] != LOCAL_PLAYER_ID
                        and (p.get("active_source") in (None, "", p["player_id"]))]
@@ -501,22 +534,31 @@ class Bridge:
                 # sich neu meldet, worauf wieder ein Push folgt — jede Minute (28.09.).
                 return web.json_response({"ok": True, "unchanged": True})
             try:
-                status = await self.relay_register("nowplaying", token)
+                status = await self.register_token("nowplaying", token)
             except Exception as e:
                 return web.json_response({"error": f"Relay nicht erreichbar: {e}"}, status=502)
             if status != 204:
                 return web.json_response({"error": f"Relay {status}"}, status=502)
+            # `sessions` neu lesen: ein voller Kanal wurde eben ersetzt.
+            abgeloest = (self.sessions.get(sid) or {}).get("token")
             self.sessions[sid] = {"player_id": pid, "token": token}
+            if abgeloest and abgeloest != token:
+                await self.relay_unregister(abgeloest)
             self.last_sent.pop(sid, None)  # nächster Stand geht sicher raus
             log.info("Sitzung %s folgt Player %s", sid, pid)
         else:
+            if self.start_token == token:
+                # Die App meldet ihr Push-to-Start-Token bei jedem Start erneut.
+                return web.json_response({"ok": True, "unchanged": True})
             try:
-                status = await self.relay_register("nowplaying_start", token)
+                status = await self.register_token("nowplaying_start", token)
             except Exception as e:
                 return web.json_response({"error": f"Relay nicht erreichbar: {e}"}, status=502)
             if status != 204:
                 return web.json_response({"error": f"Relay {status}"}, status=502)
-            self.start_tokens = 1
+            abgeloest, self.start_token = self.start_token, token
+            if abgeloest:
+                await self.relay_unregister(abgeloest)
         self.save_state()
         self.schedule_publish()
         return web.json_response({"ok": True})
@@ -526,7 +568,7 @@ class Bridge:
         return web.json_response({"ok": True, "version": BRIDGE_VERSION, "server": self.server_id,
                                   "connected": self.ws is not None, "players": len(self.players),
                                   "sessions": {sid: info.get("player_id") for sid, info in self.sessions.items()},
-                                  "startTokens": self.start_tokens})
+                                  "startTokens": 1 if self.start_token else 0})
 
 
 async def main() -> None:
