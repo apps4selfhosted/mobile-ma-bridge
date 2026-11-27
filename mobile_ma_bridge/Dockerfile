@@ -1,8 +1,8 @@
 # Ein Image für beide Wege: Docker/Compose (Umgebungsvariablen) und
-# Home-Assistant-Add-on (Optionen aus /data/options.json, liest bridge.py selbst).
-# Der Supervisor reicht BUILD_FROM aus build.yaml herein; ohne Angabe gilt der Standard.
-ARG BUILD_FROM=python:3.12-alpine
-FROM ${BUILD_FROM}
+# Home-Assistant-App (Optionen aus /data/options.json, liest bridge.py selbst).
+# Das Basis-Image steht fest hier: Der Supervisor wertet build.yaml nicht mehr aus
+# und reicht als BUILD_FROM sein eigenes Basis-Image ohne Python herein (27.11.2026).
+FROM python:3.12-alpine
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1
