@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.6
+
+- A player on an external source (TV sound, Spotify Connect) no longer shows the last track played from Music Assistant.
+
 ## 0.1.5
 
 - Push tokens of ended sessions are removed from the relay instead of piling up; a full channel is replaced automatically.

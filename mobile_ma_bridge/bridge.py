@@ -44,7 +44,7 @@ from aiohttp import web
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.5"
+BRIDGE_VERSION = "0.1.6"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -146,6 +146,13 @@ def thumb_image(media: dict | None) -> dict | None:
 
 def attributes_for(session_id: str, player: dict, queue: dict | None, players: dict) -> dict | None:
     """Sitzungsattribute für einen Player — nil, wenn nichts anzuzeigen ist."""
+    # Fremde Quelle (TV-Ton am Sonos, Spotify Connect): Der Titel in der
+    # MA-Warteschlange ist dann veraltet, wahr ist `current_media` — dieselbe
+    # Regel wie in der App (27.11.2026: die Brücke pushte 45 Minuten lang den
+    # zuletzt aus MA gespielten Titel für einen Sonos mit TV-Ton).
+    source = player.get("active_source")
+    if source and source != player["player_id"]:
+        return external_attributes(session_id, player, players)
     item = (queue or {}).get("current_item") or player.get("current_item")
     if not item:
         return None
@@ -185,6 +192,33 @@ def attributes_for(session_id: str, player: dict, queue: dict | None, players: d
         "artworkFile": None,
         "artworkPath": path,
         "artworkProxyId": proxy_id,
+    }
+
+
+def external_attributes(session_id: str, player: dict, players: dict) -> dict | None:
+    media = player.get("current_media") or {}
+    title = (media.get("title") or "").strip()
+    if not title:
+        return None
+    path = media.get("image_url")
+    duration = media.get("duration")
+    elapsed = media.get("elapsed_time")
+    members = [players[c] for c in (player.get("group_childs") or []) if c in players and is_visible(players[c])]
+    return {
+        "id": session_id,
+        "playerId": player["player_id"],
+        "devices": [projection(m) for m in members] or [projection(player)],
+        "title": title,
+        "artist": media.get("artist") or None,
+        "album": media.get("album") or None,
+        "isPlaying": player.get("state") == "playing",
+        "elapsed": float(elapsed) if elapsed is not None else None,
+        "duration": float(duration) if duration and duration > 0 else None,
+        "timestamp": iso(media.get("elapsed_time_last_updated")),
+        "artworkKey": f"url:|{path}" if path else (f"uri:{media.get('uri')}" if media.get("uri") else None),
+        "artworkFile": None,
+        "artworkPath": path,
+        "artworkProxyId": None,
     }
 
 
