@@ -44,7 +44,7 @@ from aiohttp import web
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.7"
+BRIDGE_VERSION = "0.1.8"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -222,6 +222,18 @@ def external_attributes(session_id: str, player: dict, players: dict) -> dict | 
     }
 
 
+def without_nulls(value):
+    """Die Nutzlast ohne null-Werte. Apples Beispiele für Fernsitzungs-Pushes
+    enthalten keine; fehlende Felder liest die App als „nicht gesetzt“. Auf
+    iOS 27.2.1 stürzte die Erweiterung bei jedem unserer Pushes im
+    NowPlaying-Framework ab (28.11.2026) — null-Werte sind der Verdacht."""
+    if isinstance(value, dict):
+        return {k: without_nulls(v) for k, v in value.items() if v is not None}
+    if isinstance(value, list):
+        return [without_nulls(v) for v in value]
+    return value
+
+
 def visibly_changed(old: dict | None, new: dict) -> bool:
     if old is None:
         return True
@@ -365,7 +377,7 @@ class Bridge:
         return status
 
     async def relay_session(self, event: str, attributes: dict) -> None:
-        body = {"channel_secret": self.channel_secret, "event": event, "attributes": attributes}
+        body = {"channel_secret": self.channel_secret, "event": event, "attributes": without_nulls(attributes)}
         try:
             async with self.http.post(f"{RELAY_URL}/v1/session/{self.channel_id}", json=body) as r:
                 text = await r.text()

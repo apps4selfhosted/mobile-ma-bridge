@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.8
+
+- Pushes no longer contain empty (null) fields.
+
 ## 0.1.7
 
 - Removing replaced push tokens from the relay now actually works (the relay rejected the request).
