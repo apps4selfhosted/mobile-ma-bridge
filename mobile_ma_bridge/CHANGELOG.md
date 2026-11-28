@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.9
+
+- Fewer pushes: one push per change instead of a burst when a track starts, none right after the app registers, no empty push after a restart.
+
 ## 0.1.8
 
 - Pushes no longer contain empty (null) fields.

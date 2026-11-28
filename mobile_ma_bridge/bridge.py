@@ -44,7 +44,7 @@ from aiohttp import web
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.8"
+BRIDGE_VERSION = "0.1.9"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -85,6 +85,13 @@ STATE_PATH = Path(setting("STATE_PATH", "/data/state.json"))
 LOG_LEVEL = setting("LOG_LEVEL", "INFO").upper()
 PAUSE_GRACE = 15 * 60
 ELAPSED_TOLERANCE = 30.0  # Zeitticks erst ab so vielen Sekunden Abweichung pushen
+# Apple stellt Pushes verzögert zu, und jeder unnötige kostet Zustellbudget
+# (28.11.2026: drei bis vier Pushes für EINEN Start, weil der Server beim
+# Anlaufen eines Titels eine Salve von Ständen schickt). Deshalb: erst senden,
+# wenn die Salve vorbei ist, und reine Positionssprünge nicht dichter als alle
+# zehn Sekunden.
+SETTLE_SECONDS = float(setting("SETTLE_SECONDS", "1.5"))
+POSITION_MIN_INTERVAL = float(setting("POSITION_MIN_INTERVAL", "10"))
 
 
 def iso(ts: float | None) -> str:
@@ -235,11 +242,16 @@ def without_nulls(value):
 
 
 def visibly_changed(old: dict | None, new: dict) -> bool:
+    return change_kind(old, new) != "none"
+
+
+def change_kind(old: dict | None, new: dict) -> str:
+    """„content“ (Titel, Zustand, Geräte …), „position“ (nur gespult) oder „none“."""
     if old is None:
-        return True
+        return "content"
     keys = ("playerId", "devices", "title", "artist", "album", "isPlaying", "duration", "artworkKey")
     if any(old.get(k) != new.get(k) for k in keys):
-        return True
+        return "content"
     # Position: beide Stände auf denselben Augenblick hochrechnen. Läuft der
     # Titel einfach weiter, ist das keine Änderung — das iPhone zählt selbst
     # (27.11.2026: der Vergleich der rohen Positionen pushte alle zwei Minuten).
@@ -247,8 +259,8 @@ def visibly_changed(old: dict | None, new: dict) -> bool:
     now = time.time()
     a, b = position_at(old, now), position_at(new, now)
     if a is None and b is None:
-        return False
-    return abs((a or 0) - (b or 0)) > ELAPSED_TOLERANCE
+        return "none"
+    return "position" if abs((a or 0) - (b or 0)) > ELAPSED_TOLERANCE else "none"
 
 
 def position_at(attrs: dict, moment: float) -> float | None:
@@ -283,6 +295,8 @@ class Bridge:
         self.publish_task: asyncio.Task | None = None
         self.ws = None
         self.fetching: set[str] = set()
+        self.last_push_at: dict[str, float] = {}
+        self.followup: asyncio.Task | None = None
         self.channel_id = CHANNEL_ID
         self.channel_secret = CHANNEL_SECRET
         self.load_state()
@@ -395,13 +409,23 @@ class Bridge:
             log.warning("push %s fehlgeschlagen: %s", event, e)
 
     # -- Veröffentlichen
+    def loop_later(self, delay: float) -> None:
+        """Einmal nachfassen, wenn ein Positionssprung zurückgestellt wurde."""
+        if self.followup and not self.followup.done():
+            return
+
+        async def later():
+            await asyncio.sleep(delay)
+            self.schedule_publish()
+        self.followup = asyncio.create_task(later())
+
     def schedule_publish(self) -> None:
         if self.publish_task and not self.publish_task.done():
             self.publish_task.cancel()
         self.publish_task = asyncio.create_task(self._publish_later())
 
     async def _publish_later(self) -> None:
-        await asyncio.sleep(0.5)
+        await asyncio.sleep(SETTLE_SECONDS)
         try:
             await self.publish()
         except Exception:
@@ -420,7 +444,11 @@ class Bridge:
                 continue
             attrs = attributes_for(sid, player, self.queues.get(player["player_id"]), self.players)
             if attrs is None:
-                attrs = dict(self.last_sent.get(sid) or {"id": sid, "playerId": player["player_id"], "devices": []})
+                if sid not in self.last_sent:
+                    # Nichts anzuzeigen und nie etwas gesendet: kein leerer Push
+                    # (28.11.2026: „titel=None“ gleich nach dem Start der Brücke).
+                    continue
+                attrs = dict(self.last_sent[sid])
                 attrs["isPlaying"] = False
             if not attrs["isPlaying"]:
                 since = self.paused_since.setdefault(sid, now)
@@ -433,9 +461,16 @@ class Bridge:
                     continue
             else:
                 self.paused_since.pop(sid, None)
-            if visibly_changed(self.last_sent.get(sid), attrs):
+            art = change_kind(self.last_sent.get(sid), attrs)
+            if art == "position" and now - self.last_push_at.get(sid, 0) < POSITION_MIN_INTERVAL:
+                # Zu dicht am letzten Push: später noch einmal ansehen, falls
+                # bis dahin kein weiterer Stand kommt.
+                self.loop_later(POSITION_MIN_INTERVAL)
+                continue
+            if art != "none":
                 await self.relay_session("update", attrs)
                 self.last_sent[sid] = attrs
+                self.last_push_at[sid] = now
         # Push-to-Start: keine laufende Sitzung, aber ein fremder Player spielt.
         # Nur bei SICHTBARER Änderung (Titel, Zustand, …) — Position und
         # Zeitstempel ändern sich mit jedem Stand.
@@ -593,7 +628,9 @@ class Bridge:
             self.sessions[sid] = {"player_id": pid, "token": token}
             if abgeloest and abgeloest != token:
                 await self.relay_unregister("nowplaying", abgeloest)
-            self.last_sent.pop(sid, None)  # nächster Stand geht sicher raus
+            # Kein erzwungener Push mehr nach der Anmeldung: Die App startet die
+            # Sitzung mit dem aktuellen Stand; gepusht wird, wenn er sich danach
+            # sichtbar ändert (28.11.2026: jede Anmeldung kostete einen Push).
             log.info("Sitzung %s folgt Player %s", sid, pid)
         else:
             if self.start_token == token:
