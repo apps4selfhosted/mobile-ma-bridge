@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.1.7
+
+- Removing replaced push tokens from the relay now actually works (the relay rejected the request).
+
 ## 0.1.6
 
 - A player on an external source (TV sound, Spotify Connect) no longer shows the last track played from Music Assistant.

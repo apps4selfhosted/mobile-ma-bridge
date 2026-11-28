@@ -44,7 +44,7 @@ from aiohttp import web
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.6"
+BRIDGE_VERSION = "0.1.7"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -330,12 +330,15 @@ class Bridge:
             log.info("relay register kind=%s → %s %s", kind, r.status, text.strip()[:120])
             return r.status
 
-    async def relay_unregister(self, token: str) -> None:
+    async def relay_unregister(self, kind: str, token: str) -> None:
         """Ein abgelöstes Token beim Relay abmelden. Jede neue Sitzung bringt ein
         neues Token; ohne Abmelden sammeln sie sich im Kanal, bis der Relay bei
         zehn Geräten keine Anmeldung mehr annimmt (27.11.2026: sechs Token in
         fünf Minuten)."""
-        body = {"channel_id": self.channel_id, "channel_secret": self.channel_secret, "device_token": token}
+        # Der Relay prüft die Abmeldung wie eine Anmeldung: ohne gültiges `kind`
+        # lehnt er sie mit 400 ab (28.11.2026).
+        body = {"channel_id": self.channel_id, "channel_secret": self.channel_secret, "device_token": token,
+                "kind": kind, "app": RELAY_APP}
         try:
             async with self.http.post(f"{RELAY_URL}/v1/unregister", json=body) as r:
                 log.info("relay unregister → %s", r.status)
@@ -577,7 +580,7 @@ class Bridge:
             abgeloest = (self.sessions.get(sid) or {}).get("token")
             self.sessions[sid] = {"player_id": pid, "token": token}
             if abgeloest and abgeloest != token:
-                await self.relay_unregister(abgeloest)
+                await self.relay_unregister("nowplaying", abgeloest)
             self.last_sent.pop(sid, None)  # nächster Stand geht sicher raus
             log.info("Sitzung %s folgt Player %s", sid, pid)
         else:
@@ -592,7 +595,7 @@ class Bridge:
                 return web.json_response({"error": f"Relay {status}"}, status=502)
             abgeloest, self.start_token = self.start_token, token
             if abgeloest:
-                await self.relay_unregister(abgeloest)
+                await self.relay_unregister("nowplaying_start", abgeloest)
         self.save_state()
         self.schedule_publish()
         return web.json_response({"ok": True})
