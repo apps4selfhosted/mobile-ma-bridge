@@ -44,7 +44,7 @@ from aiohttp import web
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.9"
+BRIDGE_VERSION = "0.1.10"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -94,8 +94,29 @@ SETTLE_SECONDS = float(setting("SETTLE_SECONDS", "1.5"))
 POSITION_MIN_INTERVAL = float(setting("POSITION_MIN_INTERVAL", "10"))
 
 
-def iso(ts: float | None) -> str:
-    return datetime.fromtimestamp(ts if ts else time.time(), tz=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+# Sekunden zwischen 1970-01-01 und 2001-01-01 (UTC), Apples Bezugsdatum.
+APPLE_EPOCH_OFFSET = 978307200
+
+
+def apple_time(ts: float | None) -> float:
+    """Zeitpunkt als Sekunden seit 2001-01-01 UTC — so liest ein `JSONDecoder`
+    ohne Datumsstrategie ein `Date`, und so dekodiert iOS die Attribute eines
+    Fernsitzungs-Pushes. ISO-Text (bis 0.1.9) ließ das Dekodieren scheitern;
+    die Erweiterung der App stürzte dann bei jedem Push ab (Mobile MA #1090)."""
+    return round((ts if ts else time.time()) - APPLE_EPOCH_OFFSET, 3)
+
+
+def unix_time(stamp) -> float | None:
+    """Der Zeitstempel eines Sitzungsstands als Unix-Zeit — Zahl (seit 0.1.10)
+    oder ISO-Text (ältere Stände im Speicher)."""
+    if isinstance(stamp, bool):
+        return None
+    if isinstance(stamp, (int, float)):
+        return float(stamp) + APPLE_EPOCH_OFFSET
+    try:
+        return datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+    except (TypeError, ValueError):
+        return None
 
 
 # ---------------------------------------------------------------- Projektion
@@ -106,7 +127,10 @@ def is_group(p: dict) -> bool:
 
 
 def device_kind(p: dict) -> str:
-    if is_group(p) or (p.get("type") or "").lower() == "stereo_pair":
+    # `multi_channel` (MA ≥ 2.11.0b10, Chromecast-Paar) wie `stereo_pair` —
+    # so ordnet es auch die App ein (MAPlayer.isPairType), sonst meldete der
+    # Push für einen Cast-Verbund „tv“.
+    if is_group(p) or (p.get("type") or "").lower() in ("stereo_pair", "multi_channel"):
         return "speaker"
     prov = (p.get("provider") or "").lower()
     if prov in ("chromecast", "cast", "googlecast", "androidtv", "android_tv", "appletv"):
@@ -194,7 +218,7 @@ def attributes_for(session_id: str, player: dict, queue: dict | None, players: d
         "isPlaying": player.get("state") == "playing",
         "elapsed": float(elapsed) if elapsed is not None else None,
         "duration": float(duration) if duration else None,
-        "timestamp": iso(anchored),
+        "timestamp": apple_time(anchored),
         "artworkKey": artwork_key,
         "artworkFile": None,
         "artworkPath": path,
@@ -221,7 +245,7 @@ def external_attributes(session_id: str, player: dict, players: dict) -> dict | 
         "isPlaying": player.get("state") == "playing",
         "elapsed": float(elapsed) if elapsed is not None else None,
         "duration": float(duration) if duration and duration > 0 else None,
-        "timestamp": iso(media.get("elapsed_time_last_updated")),
+        "timestamp": apple_time(media.get("elapsed_time_last_updated")),
         "artworkKey": f"url:|{path}" if path else (f"uri:{media.get('uri')}" if media.get("uri") else None),
         "artworkFile": None,
         "artworkPath": path,
@@ -270,9 +294,8 @@ def position_at(attrs: dict, moment: float) -> float | None:
         return None
     if not attrs.get("isPlaying"):
         return float(elapsed)
-    try:
-        anchor = datetime.strptime(attrs["timestamp"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
-    except (KeyError, TypeError, ValueError):
+    anchor = unix_time(attrs.get("timestamp"))
+    if anchor is None:
         return float(elapsed)
     return float(elapsed) + (moment - anchor)
 

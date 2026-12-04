@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.10
+
+- Pushes now carry the time in the format iOS expects. Before, every push made the app's remote session extension crash, so the lock screen only caught up when iOS restarted it.
+- A multi-channel speaker pair (Music Assistant 2.11) is now reported as a speaker, as the app does.
+
 ## 0.1.9
 
 - Fewer pushes: one push per change instead of a burst when a track starts, none right after the app registers, no empty push after a restart.
