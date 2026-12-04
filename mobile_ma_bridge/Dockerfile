@@ -10,7 +10,8 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY bridge.py .
+COPY bridge.py panel.py ./
+COPY www ./www
 
 VOLUME ["/data"]
 EXPOSE 8090

@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.0
+
+- New status page: **Open Web UI** (or **Mobile MA** in the sidebar, switch on Show in sidebar) shows whether the bridge reached Music Assistant, how many lock-screen sessions it serves and whether the app is paired.
+- The page also links to [Mobile MA on the App Store](https://apps.apple.com/app/mobile-ma/id6761258120?pt=128697224&ct=HA-Bridge-update&mt=8), with a QR code to scan with your iPhone.
+- The documentation no longer mentions a volume slider on the lock screen; the session does not have one.
+
 ## 0.1.10
 
 - Pushes now carry the time in the format iOS expects. Before, every push made the app's remote session extension crash, so the lock screen only caught up when iOS restarted it.

@@ -23,4 +23,4 @@ configuration:
       Player id of the iPhone's own Music Assistant player. It never starts a
       session on its own lock screen. Optional.
 network:
-  8090/tcp: Token registration for the Mobile MA app (LAN only)
+  8090/tcp: Token registration for the Mobile MA app and status page (LAN only)

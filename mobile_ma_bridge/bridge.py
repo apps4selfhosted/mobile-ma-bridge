@@ -42,9 +42,11 @@ import aiohttp
 import websockets
 from aiohttp import web
 
+import panel
+
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.1.10"
+BRIDGE_VERSION = "0.2.0"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -307,6 +309,7 @@ class Bridge:
         self.players: dict[str, dict] = {}
         self.queues: dict[str, dict] = {}
         self.server_id: str | None = None
+        self.server_version: str | None = None
         # session_id -> {"player_id": str}; Sitzungen, deren Update-Token beim Relay liegt.
         self.sessions: dict[str, dict] = {}
         # Push-to-Start-Token der App ("" = keines). Eine Brücke bedient ein Gerät
@@ -520,6 +523,7 @@ class Bridge:
                 async with websockets.connect(url, max_size=16 * 1024 * 1024) as ws:
                     info = json.loads(await ws.recv())
                     self.server_id = info.get("server_id")
+                    self.server_version = info.get("server_version")
                     log.info("MA verbunden version=%s server=%s", info.get("server_version"), self.server_id)
                     await self.command(ws, "auth", {"token": MA_TOKEN})
                     self.ws = ws
@@ -679,6 +683,21 @@ class Bridge:
                                   "sessions": {sid: info.get("player_id") for sid, info in self.sessions.items()},
                                   "startTokens": 1 if self.start_token else 0})
 
+    # -- Seite (Home-Assistant-Seitenleiste per Ingress, Docker unter /)
+    async def handle_panel(self, request: web.Request) -> web.Response:
+        status = {"version": BRIDGE_VERSION, "connected": self.ws is not None,
+                  "server_version": self.server_version, "players": len(self.players),
+                  "sessions": len(self.sessions), "start": bool(self.start_token)}
+        body = panel.render(panel.language(request.headers.get("Accept-Language")), status)
+        return web.Response(text=body, content_type="text/html", headers={"Cache-Control": "no-store"})
+
+    async def handle_asset(self, request: web.Request) -> web.Response:
+        found = panel.asset(request.match_info["name"])
+        if not found:
+            raise web.HTTPNotFound()
+        data, mime = found
+        return web.Response(body=data, content_type=mime, headers={"Cache-Control": "max-age=86400"})
+
 
 async def main() -> None:
     logging.basicConfig(level=getattr(logging, LOG_LEVEL, logging.INFO), format="%(asctime)s %(levelname)s %(message)s")
@@ -693,6 +712,8 @@ async def main() -> None:
     app = web.Application()
     app.router.add_post("/v1/session", bridge.handle_session)
     app.router.add_get("/healthz", bridge.handle_health)
+    app.router.add_get("/", bridge.handle_panel)
+    app.router.add_get("/{name}", bridge.handle_asset)
     host, port = BRIDGE_LISTEN.rsplit(":", 1)
     # Kein Zugriffsprotokoll: Der Healthcheck fragt alle 30 Sekunden und füllte
     # sonst das Protokoll. Anmeldungen der App protokolliert handle_session selbst.
@@ -701,6 +722,8 @@ async def main() -> None:
     await web.TCPSite(runner, host or "0.0.0.0", int(port)).start()
     log.info("Brücke %s hört auf %s, MA %s, Relay %s, Kanal %s…", BRIDGE_VERSION, BRIDGE_LISTEN, MA_URL, RELAY_URL,
              bridge.channel_id[:8])
+    log.info("Unofficial: Mobile MA, an independent app for Music Assistant on iPhone, iPad, Mac and Apple TV: %s",
+             panel.APP_STORE.format(ct="HA-Bridge-log"))
     await bridge.ma_loop()
 
 

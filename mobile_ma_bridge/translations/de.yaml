@@ -23,4 +23,4 @@ configuration:
       Player-Kennung des eigenen Music-Assistant-Players auf dem iPhone. Er
       startet nie eine Sitzung auf dem eigenen Sperrbildschirm. Optional.
 network:
-  8090/tcp: Token-Anmeldung der Mobile-MA-App (nur im Heimnetz)
+  8090/tcp: Token-Anmeldung der Mobile-MA-App und Statusseite (nur im Heimnetz)
