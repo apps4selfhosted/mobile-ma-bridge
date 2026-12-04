@@ -3,7 +3,7 @@ version: "0.2.0"
 slug: mobile_ma_bridge
 url: https://github.com/apps4selfhosted/mobile-ma-bridge
 description: >-
-  Unofficial. Companion for Mobile MA, the independent iPhone, iPad, Mac and
+  Unofficial. Companion for Mobile MA, an independent iPhone, iPad, Mac and
   Apple TV app for Music Assistant: keeps the lock-screen session current
   while the app is asleep.
 arch:
