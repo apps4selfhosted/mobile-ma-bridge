@@ -46,7 +46,7 @@ import panel
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.2.0"
+BRIDGE_VERSION = "0.2.1"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -325,6 +325,9 @@ class Bridge:
         self.followup: asyncio.Task | None = None
         self.channel_id = CHANNEL_ID
         self.channel_secret = CHANNEL_SECRET
+        # Anmeldungen und Abmeldungen nacheinander: Beide warten auf den Relay,
+        # und ein „start“ während eines „off“ würde sonst gleich mit verworfen.
+        self.session_lock = asyncio.Lock()
         self.load_state()
         self.ensure_channel()
 
@@ -632,8 +635,16 @@ class Bridge:
             return web.json_response({"error": "ungültiges JSON"}, status=400)
         kind = body.get("kind")
         token = (body.get("token") or "").lower()
-        if kind not in ("update", "start") or not token:
-            return web.json_response({"error": "kind (update|start) und token nötig"}, status=400)
+        if kind not in ("update", "start", "off") or not token:
+            return web.json_response({"error": "kind (update|start|off) und token nötig"}, status=400)
+        async with self.session_lock:
+            if kind == "off":
+                extra = body.get("tokens")
+                mine = {str(t).lower() for t in (extra if isinstance(extra, list) else []) if t} | {token}
+                return await self.switch_off(token, mine)
+            return await self.register_session(kind, token, body)
+
+    async def register_session(self, kind: str, token: str, body: dict) -> web.Response:
         if kind == "update":
             sid, pid = body.get("session_id"), body.get("player_id")
             if not sid or not pid:
@@ -674,6 +685,36 @@ class Bridge:
                 await self.relay_unregister("nowplaying_start", abgeloest)
         self.save_state()
         self.schedule_publish()
+        return web.json_response({"ok": True})
+
+    async def switch_off(self, token: str, mine: set[str]) -> web.Response:
+        """#1100: Die App hat die Fernsitzung ausgeschaltet. Ihre Token beim
+        Relay abmelden und vergessen — danach pusht die Brücke diesem Gerät
+        nichts mehr, bis sich die App wieder meldet. Der Port hat keine
+        Anmeldung: Abgemeldet wird nur, was die App mitschickt UND die Brücke
+        kennt; ein Token eines anderen Geräts bleibt."""
+        start = self.start_token if self.start_token in mine else ""
+        sessions = {sid: info for sid, info in self.sessions.items() if info.get("token") in mine}
+        if not start and not sessions:
+            # Schon abgemeldet (oder fremdes Token): nichts zu tun.
+            return web.json_response({"ok": True, "unchanged": True})
+        # Erst vergessen und speichern, dann beim Relay abmelden: Ab hier geht
+        # kein Push mehr an diese Token, auch während die Abmeldung läuft.
+        if start:
+            self.start_token = ""
+            self.last_sent.pop("start", None)
+        for sid in sessions:
+            self.sessions.pop(sid, None)
+            self.last_sent.pop(sid, None)
+            self.paused_since.pop(sid, None)
+            self.last_push_at.pop(sid, None)
+        self.save_state()
+        if start:
+            await self.relay_unregister("nowplaying_start", start)
+        for info in sessions.values():
+            await self.relay_unregister("nowplaying", info["token"])
+        log.info("Fernsitzung in der App ausgeschaltet — %d Token abgemeldet, keine Pushes mehr an dieses Gerät",
+                 (1 if start else 0) + len(sessions))
         return web.json_response({"ok": True})
 
     async def handle_health(self, request: web.Request) -> web.Response:

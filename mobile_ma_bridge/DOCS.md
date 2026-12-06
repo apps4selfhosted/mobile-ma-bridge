@@ -74,8 +74,12 @@ add-on's data folder. There is nothing to copy by hand.
 
 ## Good to know
 
-- **One bridge per Music Assistant server.** Run a second instance for a
-  second server.
+- **One bridge per server, one device per bridge.** Run a second instance for a
+  second server. The bridge keeps the card current on the device on which
+  Mobile MA was opened last.
+- **Switching off Remote Session** in Mobile MA signs the device off: the
+  bridge forgets its push tokens and stops sending until you switch it on
+  again.
 - **Delivery is up to Apple.** With the app asleep, a change usually shows up
   within 20 seconds, sometimes only after up to 3 minutes. With the app open it
   is immediate.

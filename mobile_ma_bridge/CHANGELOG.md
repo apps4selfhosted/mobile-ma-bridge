@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.2.1
+
+- Switching off Remote Session in Mobile MA now signs the device off at the bridge: the bridge removes its push tokens from the relay and stops sending pushes until you switch it on again.
+
 ## 0.2.0
 
 - New status page: **Open Web UI** (or **Mobile MA** in the sidebar, switch on Show in sidebar) shows whether the bridge reached Music Assistant, how many lock-screen sessions it serves and whether the app is paired.
