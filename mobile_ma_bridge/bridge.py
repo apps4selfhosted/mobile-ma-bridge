@@ -42,11 +42,12 @@ import aiohttp
 import websockets
 from aiohttp import web
 
+import activity
 import panel
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.2.1"
+BRIDGE_VERSION = "0.3.0"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -328,6 +329,8 @@ class Bridge:
         # Anmeldungen und Abmeldungen nacheinander: Beide warten auf den Relay,
         # und ein „start“ während eines „off“ würde sonst gleich mit verworfen.
         self.session_lock = asyncio.Lock()
+        self.local_player_id = LOCAL_PLAYER_ID
+        self.activity = activity.LiveActivity(self, attributes_for, is_visible, MA_URL, MA_TOKEN)
         self.load_state()
         self.ensure_channel()
 
@@ -338,6 +341,7 @@ class Bridge:
             self.sessions = data.get("sessions", {})
             self.start_token = str(data.get("start_token") or "")
             self.stored_channel = data.get("channel") or {}
+            self.activity.load(data.get("activity") or {})
         except Exception:
             self.stored_channel = {}
 
@@ -354,6 +358,7 @@ class Bridge:
         self.stored_channel = {"id": self.channel_id, "secret": self.channel_secret}
         # Ein neuer Kanal kennt die alten Anmeldungen nicht.
         self.sessions, self.start_token = {}, ""
+        self.activity.forget_tokens()
         if not self.save_state():
             log.warning("Kanal nicht gespeichert — ohne beständiges /data gehen die Anmeldungen bei jedem Neustart verloren")
 
@@ -362,7 +367,7 @@ class Bridge:
             STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
             tmp = STATE_PATH.with_suffix(".tmp")
             tmp.write_text(json.dumps({"sessions": self.sessions, "start_token": self.start_token,
-                                       "channel": self.stored_channel}))
+                                       "channel": self.stored_channel, "activity": self.activity.dump()}))
             os.chmod(tmp, 0o600)  # enthält das Kanal-Secret und Push-Token
             os.replace(tmp, STATE_PATH)
             return True
@@ -407,6 +412,7 @@ class Bridge:
         self.channel_id, self.channel_secret = str(uuid.uuid4()), secrets.token_urlsafe(32)
         self.stored_channel = {"id": self.channel_id, "secret": self.channel_secret}
         self.sessions, self.start_token = {}, ""
+        self.activity.forget_tokens()
         self.last_sent.clear()
         self.save_state()
         log.warning("Kanal beim Relay war voll — neuer Kanal %s…, die App meldet sich neu", self.channel_id[:8])
@@ -427,15 +433,31 @@ class Bridge:
                 log.info("push %s titel=%r spielt=%s → %s %s", event, attributes.get("title"),
                          attributes.get("isPlaying"), r.status, text.strip()[:120])
                 if r.status == 404 and (self.sessions or self.start_token):
-                    # Der Relay räumt Kanäle ohne Gerät ab (abgelaufene Token, Neustart).
-                    # Anmeldungen vergessen, damit die nächste Meldung der App den Kanal
-                    # neu anlegt statt als „unchanged“ quittiert zu werden.
-                    log.warning("Relay kennt den Kanal nicht mehr — Anmeldungen verworfen, die App meldet sich neu")
-                    self.sessions, self.start_token = {}, ""
-                    self.last_sent.clear()
-                    self.save_state()
+                    self.channel_gone()
         except Exception as e:
             log.warning("push %s fehlgeschlagen: %s", event, e)
+
+    def channel_gone(self) -> None:
+        """Der Relay räumt Kanäle ohne Gerät ab (abgelaufene Token, Neustart).
+        Anmeldungen vergessen, damit die nächste Meldung der App den Kanal neu
+        anlegt statt als „unchanged“ quittiert zu werden."""
+        log.warning("Relay kennt den Kanal nicht mehr — Anmeldungen verworfen, die App meldet sich neu")
+        self.sessions, self.start_token = {}, ""
+        self.activity.forget_tokens()
+        self.last_sent.clear()
+        self.save_state()
+
+    async def relay_activity(self, body: dict) -> tuple[int, int | None]:
+        """Live-Aktivitäts-Push; (Status, Zahl der Geräte). Status 0 = nicht erreichbar."""
+        try:
+            async with self.http.post(f"{RELAY_URL}/v1/activity/{self.channel_id}", json=body) as r:
+                if r.status != 202:
+                    log.warning("Karte %s abgelehnt: %s %s", body.get("event"), r.status, (await r.text()).strip()[:120])
+                    return r.status, None
+                return r.status, int((await r.json(content_type=None)).get("devices", 0))
+        except Exception as e:
+            log.warning("Karte %s fehlgeschlagen: %s", body.get("event"), e)
+            return 0, None
 
     # -- Veröffentlichen
     def loop_later(self, delay: float) -> None:
@@ -449,6 +471,7 @@ class Bridge:
         self.followup = asyncio.create_task(later())
 
     def schedule_publish(self) -> None:
+        self.activity.wake()
         if self.publish_task and not self.publish_task.done():
             self.publish_task.cancel()
         self.publish_task = asyncio.create_task(self._publish_later())
@@ -635,14 +658,30 @@ class Bridge:
             return web.json_response({"error": "ungültiges JSON"}, status=400)
         kind = body.get("kind")
         token = (body.get("token") or "").lower()
-        if kind not in ("update", "start", "off") or not token:
-            return web.json_response({"error": "kind (update|start|off) und token nötig"}, status=400)
+        cards = ("activity_start", "activity_update", "activity_end")
+        if kind not in ("update", "start", "off", *cards) or not token:
+            return web.json_response({"error": "kind (update|start|off|activity_*) und token nötig"}, status=400)
         async with self.session_lock:
             if kind == "off":
                 extra = body.get("tokens")
                 mine = {str(t).lower() for t in (extra if isinstance(extra, list) else []) if t} | {token}
                 return await self.switch_off(token, mine)
+            if kind in cards:
+                return await self.register_activity(kind, token, body)
             return await self.register_session(kind, token, body)
+
+    async def register_activity(self, kind: str, token: str, body: dict) -> web.Response:
+        if kind == "activity_update" and not body.get("player_id"):
+            return web.json_response({"error": "player_id nötig"}, status=400)
+        try:
+            status = await self.activity.register(kind, token, body)
+        except Exception as e:
+            return web.json_response({"error": f"Relay nicht erreichbar: {e}"}, status=502)
+        if status not in (200, 204):
+            return web.json_response({"error": f"Relay {status}"}, status=502)
+        self.save_state()
+        self.activity.wake()
+        return web.json_response({"ok": True})
 
     async def register_session(self, kind: str, token: str, body: dict) -> web.Response:
         if kind == "update":
@@ -693,9 +732,14 @@ class Bridge:
         nichts mehr, bis sich die App wieder meldet. Der Port hat keine
         Anmeldung: Abgemeldet wird nur, was die App mitschickt UND die Brücke
         kennt; ein Token eines anderen Geräts bleibt."""
+        cards = await self.activity.switch_off(mine)
         start = self.start_token if self.start_token in mine else ""
         sessions = {sid: info for sid, info in self.sessions.items() if info.get("token") in mine}
         if not start and not sessions:
+            if cards:
+                self.save_state()
+                log.info("Live-Aktivität abgemeldet — %d Token", cards)
+                return web.json_response({"ok": True})
             # Schon abgemeldet (oder fremdes Token): nichts zu tun.
             return web.json_response({"ok": True, "unchanged": True})
         # Erst vergessen und speichern, dann beim Relay abmelden: Ab hier geht
@@ -714,7 +758,7 @@ class Bridge:
         for info in sessions.values():
             await self.relay_unregister("nowplaying", info["token"])
         log.info("Fernsitzung in der App ausgeschaltet — %d Token abgemeldet, keine Pushes mehr an dieses Gerät",
-                 (1 if start else 0) + len(sessions))
+                 (1 if start else 0) + len(sessions) + cards)
         return web.json_response({"ok": True})
 
     async def handle_health(self, request: web.Request) -> web.Response:
@@ -722,13 +766,39 @@ class Bridge:
         return web.json_response({"ok": True, "version": BRIDGE_VERSION, "server": self.server_id,
                                   "connected": self.ws is not None, "players": len(self.players),
                                   "sessions": {sid: info.get("player_id") for sid, info in self.sessions.items()},
-                                  "startTokens": 1 if self.start_token else 0})
+                                  "startTokens": 1 if self.start_token else 0,
+                                  "card": {"paired": bool(self.activity.start_token), "running": bool(self.activity.token)}})
 
     # -- Seite (Home-Assistant-Seitenleiste per Ingress, Docker unter /)
+    async def now_playing(self) -> list[dict]:
+        """Was die Fernsitzung und die Karte gerade zeigen; ohne Anmeldung der
+        erste spielende Player."""
+        ids = [i.get("player_id") for i in self.sessions.values()] + [self.activity.player_id]
+        shown = [self.players[i] for i in dict.fromkeys(ids) if i in self.players]
+        # Die Anmeldung hängt am Player von damals. Spielt er nicht, aber ein
+        # anderer, ist der andere das, was läuft.
+        playing = [p for p in shown if p.get("state") == "playing"] or self.activity.candidates()[:1]
+        entries = []
+        for player in playing or shown[:1]:
+            state, attrs = self.activity.state_for(player, time.time())
+            if not state:
+                continue
+            # Gruppe samt Mitgliedern nennen, ohne den Namen zu wiederholen.
+            names = [player.get("name") or player["player_id"]]
+            names += [n for c in (player.get("group_childs") or []) if (n := (self.players.get(c) or {}).get("name"))]
+            try:
+                thumb = await asyncio.wait_for(self.activity.thumb(attrs), 3)
+            except Exception:
+                thumb = None  # die Seite wartet nicht auf ein Cover
+            entries.append({"title": state["title"], "artist": state["artist"], "playing": state["isPlaying"],
+                            "speakers": list(dict.fromkeys(names)), "thumb": thumb})
+        return entries
+
     async def handle_panel(self, request: web.Request) -> web.Response:
         status = {"version": BRIDGE_VERSION, "connected": self.ws is not None,
                   "server_version": self.server_version, "players": len(self.players),
-                  "sessions": len(self.sessions), "start": bool(self.start_token)}
+                  "sessions": len(self.sessions), "start": bool(self.start_token),
+                  "now": await self.now_playing() if self.ws is not None else []}
         body = panel.render(panel.language(request.headers.get("Accept-Language")), status)
         return web.Response(text=body, content_type="text/html", headers={"Cache-Control": "no-store"})
 
@@ -765,7 +835,11 @@ async def main() -> None:
              bridge.channel_id[:8])
     log.info("Unofficial: Mobile MA, an independent app for Music Assistant on iPhone, iPad, Mac and Apple TV: %s",
              panel.APP_STORE.format(ct="HA-Bridge-log"))
-    await bridge.ma_loop()
+    cards = asyncio.create_task(bridge.activity.run())  # Referenz halten
+    try:
+        await bridge.ma_loop()
+    finally:
+        cards.cancel()
 
 
 if __name__ == "__main__":

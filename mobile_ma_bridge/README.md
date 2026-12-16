@@ -22,7 +22,9 @@ More at [mobile-ma.app](https://www.mobile-ma.app/en/).
 
 It keeps the lock-screen session of Mobile MA (iOS 27) current while the
 iPhone app is asleep, by forwarding player changes from your Music Assistant
-server through our push relay to Apple's push service. **Open Web UI** shows the bridge status and a
+server through our push relay to Apple's push service. With Mobile MA 5.1 it also
+opens and updates the app's Live Activity on the Lock Screen and in the Dynamic
+Island. **Open Web UI** shows what is playing, the bridge status and a
 QR code for the App Store; switch on **Show in sidebar** to keep it in the
 Home Assistant sidebar as **Mobile MA**.
 

@@ -80,6 +80,20 @@ add-on's data folder. There is nothing to copy by hand.
 - **Switching off Remote Session** in Mobile MA signs the device off: the
   bridge forgets its push tokens and stops sending until you switch it on
   again.
+- **The Live Activity** is Mobile MA's own card on the Lock Screen and in the
+  Dynamic Island. With version 0.3.0 and Mobile MA 5.1 the bridge opens it when
+  a player starts, updates it, and closes it 15 minutes after playback stops.
+  Swipe it away and it stays away until playback has paused for 15 minutes. It
+  does not appear for playback on the iPhone itself. Switch it off in
+  Mobile MA › Settings › Playback.
+- **Tap “Allow” on the first two cards.** iOS asks on the Lock Screen whether
+  Mobile MA may show Live Activities: “Allow” the first time, “Always Allow”
+  the second time. Until you answer, iOS keeps the card as it was opened and
+  does not let the bridge update or close it. After that it never asks again.
+- **The Live Activity needs your home network when it opens.** iOS gives
+  Mobile MA a new push token for each card, and the app hands it to the bridge
+  directly. Away from home without a VPN the card may open but then stops
+  updating.
 - **Delivery is up to Apple.** With the app asleep, a change usually shows up
   within 20 seconds, sometimes only after up to 3 minutes. With the app open it
   is immediate.
@@ -87,7 +101,8 @@ add-on's data folder. There is nothing to copy by hand.
   is reachable from outside your network. Without one, title and artist still
   arrive through the push; artwork stays as it was.
 - **Port 8090 is meant for your home network.** Do not forward it to the
-  internet. It accepts push tokens from the app and has no login.
+  internet. It accepts push tokens from the app and has no login. Anyone in your
+  home network can open the status page and see what is playing.
 
 ## Privacy
 
@@ -95,7 +110,10 @@ The bridge sends the following to the push relay for every visible change:
 title, artist, album, duration and position, the playback state with a
 timestamp, the name, type, volume level, volume capability and Music Assistant
 ID of each speaker in the session, a session ID derived from your server's ID,
-and the artwork reference. The relay passes this
+and the artwork reference. For the Live Activity it also sends whether the
+track is a favorite and a thumbnail of the artwork (up to 1.5 KB), which the
+bridge loads from your Music Assistant server or, for artwork hosted
+elsewhere, from its web address. The relay passes this
 on to Apple's push service and does not store it. What the relay stores is the
 push token of your device together with the bridge's channel id.
 
@@ -108,6 +126,7 @@ Your Music Assistant token never leaves the bridge.
 | `MA_URL und MA_TOKEN sind Pflicht` | Configuration is incomplete. |
 | `MA-Verbindung: … neuer Versuch` | Server not reachable, or the token was rejected. |
 | `relay register … → 400` | The push relay did not accept the registration. |
+| `Karte start … → 202, Geräte 1` | The Live Activity was opened. `Geräte 0` means no device is registered for it. |
 | `push update … → 202` | A push was handed to the relay. |
 | `Relay kennt den Kanal nicht mehr` | The relay dropped the channel; open Mobile MA once so it registers again. |
 

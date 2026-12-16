@@ -41,6 +41,10 @@ TEXT = {
         "badge_alt": "Download on the App Store",
         "scan": "Scan with your iPhone",
         "more": "More about the app",
+        "now": "Now playing",
+        "paused": "Paused",
+        "nothing": "Nothing is playing right now.",
+        "on": "on",
         "status": "Bridge status",
         "version": "Bridge version",
         "ma": "Music Assistant",
@@ -68,6 +72,10 @@ TEXT = {
         "badge_alt": "Laden im App Store",
         "scan": "Mit dem iPhone scannen",
         "more": "Mehr über die App",
+        "now": "Läuft gerade",
+        "paused": "Pausiert",
+        "nothing": "Gerade läuft nichts.",
+        "on": "auf",
         "status": "Stand der Brücke",
         "version": "Version der Brücke",
         "ma": "Music Assistant",
@@ -120,6 +128,15 @@ dd { margin:0; }
 .bad { color:var(--bad); }
 .hint { margin:6px 0 0; color:var(--muted); font-size:14px; }
 .hint a { color:var(--teal); }
+.now { display:flex; gap:16px; align-items:center; margin:0 0 12px; }
+.now:last-child { margin-bottom:0; }
+.now img, .now .nocover { width:64px; height:64px; border-radius:10px; object-fit:cover; flex:none; background:var(--line); }
+.now .nocover { display:grid; place-items:center; font-size:26px; color:var(--muted); }
+.now div { min-width:0; }
+.now p { margin:0; overflow-wrap:anywhere; }
+.now .song { font-weight:600; font-size:16px; }
+.now .on { color:var(--teal); font-size:13px; }
+.now .artist { color:var(--muted); }
 footer { color:var(--muted); font-size:12px; margin-top:14px; }
 @media (max-width: 640px) { .hero { grid-template-columns: 1fr; } .qr { display:none; } }
 """
@@ -141,9 +158,26 @@ def asset(name: str) -> tuple[bytes, str] | None:
         return None
 
 
+def now_playing(t: dict, entries: list[dict]) -> str:
+    """Block „Läuft gerade“. Titel und Namen kommen vom Server und werden maskiert."""
+    e = html.escape
+    rows = []
+    for item in entries:
+        thumb = item.get("thumb")
+        cover = f'<img src="data:image/jpeg;base64,{e(thumb)}" alt="">' if thumb else '<span class="nocover" aria-hidden="true">♪</span>'
+        artist = f'<p class="artist">{e(item["artist"])}</p>' if item.get("artist") else ""
+        where = f'{t["on"]} {", ".join(item["speakers"])}'
+        if not item.get("playing"):
+            where = f'{t["paused"]} {where}'
+        rows.append(f'<div class="now">{cover}<div><p class="song">{e(item["title"])}</p>{artist}'
+                    f'<p class="on">{e(where)}</p></div></div>')
+    return "".join(rows) or f'<p class="hint">{e(t["nothing"])}</p>'
+
+
 def render(lang: str, status: dict) -> str:
     """HTML der Seite. `status`: version, connected, server_version, players,
-    sessions (Anzahl), start (bool)."""
+    sessions (Anzahl), start (bool), now (Liste: title, artist, speakers,
+    playing, thumb)."""
     t = TEXT.get(lang, TEXT["en"])
     e = html.escape
     store = e(APP_STORE.format(ct="HA-Bridge-panel"))
@@ -186,6 +220,10 @@ def render(lang: str, status: dict) -> str:
       <a href="{store_qr}" target="_blank" rel="noopener"><img src="appstore-qr.svg" alt="{e(t["badge_alt"])}"></a>
       <span>{e(t["scan"])}</span>
     </div>
+  </section>
+  <section class="status">
+    <h2>{e(t["now"])}</h2>
+    {now_playing(t, status.get("now") or [])}
   </section>
   <section class="status">
     <h2>{e(t["status"])}</h2>

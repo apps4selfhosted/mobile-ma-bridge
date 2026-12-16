@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0
+
+- The bridge now also drives Mobile MA's Live Activity, the card on the Lock Screen and in the Dynamic Island: it opens the card when a player starts, keeps title, artwork and progress current, and closes it 15 minutes after playback stops. Needs a Mobile MA version that registers for it (5.1 or later) and Live Activity switched on in Mobile MA › Settings › Playback.
+- iOS asks on the Lock Screen for permission on the first two cards. Tap “Allow”, then “Always Allow”; the bridge can only update a card after that.
+- iOS ends every Live Activity after eight hours. The bridge replaces the card shortly before that.
+- The status page shows what is playing: artwork, title, artist and speakers.
+- A card you swipe away stays away until playback has paused for 15 minutes.
+
 ## 0.2.1
 
 - Switching off Remote Session in Mobile MA now signs the device off at the bridge: the bridge removes its push tokens from the relay and stops sending pushes until you switch it on again.
