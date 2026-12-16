@@ -41,6 +41,7 @@ TICK = 30.0
 APPLE_EPOCH_OFFSET = 978307200
 MAX_BODY = 3600  # Apple: 4 KB je Push, mit Reserve für Hülle und Zeichen
 THUMB_BYTES = 1500
+MAX_COVER = 8 * 1024 * 1024
 
 
 def _media(queue: dict | None, player: dict) -> tuple[dict, dict]:
@@ -141,7 +142,7 @@ def thumbnail(data: bytes) -> str | None:
             if out.tell() <= THUMB_BYTES:
                 return base64.b64encode(out.getvalue()).decode()
     except Exception as e:
-        log.debug("Vorschaubild nicht erzeugt: %s", e)
+        log.info("Vorschaubild nicht erzeugt: %s", type(e).__name__)
     return None
 
 
@@ -367,11 +368,19 @@ class LiveActivity:
         try:
             async with self.bridge.http.get(url, headers=headers) as r:
                 if r.status != 200:
-                    log.debug("Cover → %s", r.status)
+                    log.info("Cover → HTTP %s", r.status)
                     return None
-                return await r.content.read(4 * 1024 * 1024)
+                # Bis zum Ende lesen: `content.read(n)` gibt nur zurück, was
+                # gerade schon da ist, und ein halbes Bild ist keins.
+                data = bytearray()
+                async for chunk in r.content.iter_chunked(64 * 1024):
+                    data += chunk
+                    if len(data) > MAX_COVER:
+                        log.info("Cover zu groß")
+                        return None
+                return bytes(data)
         except Exception as e:
-            log.debug("Cover nicht geladen: %s", e)
+            log.info("Cover nicht geladen: %s", type(e).__name__)
             return None
 
     # -- Meldungen der App

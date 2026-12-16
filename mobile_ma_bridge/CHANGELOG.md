@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.1
+
+- The Live Activity and the status page now show the artwork. Before, the bridge often read only the first part of the image and left the artwork out.
+
 ## 0.3.0
 
 - The bridge now also drives Mobile MA's Live Activity, the card on the Lock Screen and in the Dynamic Island: it opens the card when a player starts, keeps title, artwork and progress current, and closes it 15 minutes after playback stops. Needs a Mobile MA version that registers for it (5.1 or later) and Live Activity switched on in Mobile MA › Settings › Playback.

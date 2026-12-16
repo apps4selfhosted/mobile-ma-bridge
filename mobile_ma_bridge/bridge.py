@@ -47,7 +47,7 @@ import panel
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.3.0"
+BRIDGE_VERSION = "0.3.1"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
