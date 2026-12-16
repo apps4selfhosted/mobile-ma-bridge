@@ -9,8 +9,12 @@ Player, öffnet die Brücke die Karte (`start`). iOS weckt die App kurz, die mel
 das Update-Token (`activity_update`), danach gehen Titelwechsel und Pausen als
 `update`, das Ende als `end`.
 
-Je Wiedergabe-Abschnitt höchstens EIN Start: Wischt der Nutzer die Karte weg,
-kommt sie erst wieder, wenn zwischendurch eine Weile nichts gespielt hat.
+Jeder spielende Player hat seine eigene Karte, höchstens MAX_CARDS zugleich.
+Gruppen sind ein Player. Je Karte gibt es ein eigenes Update-Token; der Relay
+stellt gezielt an dieses zu (`activity_token`).
+
+Je Player und Wiedergabe-Abschnitt höchstens EIN Start: Wischt der Nutzer die
+Karte weg, kommt sie erst wieder, wenn der Player eine Weile nicht gespielt hat.
 """
 from __future__ import annotations
 
@@ -21,11 +25,16 @@ import io
 import json
 import logging
 import time
+from dataclasses import dataclass
 
 log = logging.getLogger("bridge.activity")
 
 ATTRIBUTES_TYPE = "MANowPlayingActivityAttributes"
 PAUSE_GRACE = 15 * 60
+MAX_CARDS = 3
+# So lange zählt eine geöffnete Karte ohne Update-Token als vorhanden. iOS gibt
+# das Token erst nach „Erlauben" auf dem Sperrbildschirm heraus.
+PENDING = 120
 # Startet die Musik aus der App selbst, öffnet die App ihre Karte und meldet
 # deren Token. So lange warten, sonst stünden zwei Karten da.
 START_DELAY = 8.0
@@ -77,6 +86,8 @@ def content_state(player: dict, queue: dict | None, attrs: dict | None, now: flo
         "isPlaying": playing, "isRadio": radio, "isSpokenWord": spoken,
         "isFavorite": bool(media.get("favorite")), "isStalled": False,
     }
+    if player.get("name"):
+        state["playerName"] = str(player["name"])[:80]
     if album:
         state["album"] = album[:150]
     if media.get("uri"):
@@ -146,41 +157,54 @@ def thumbnail(data: bytes) -> str | None:
     return None
 
 
+@dataclass
+class Card:
+    """Eine laufende Karte auf dem iPhone."""
+    token: str
+    player_id: str
+    started_at: float = 0.0
+    last: dict | None = None
+    last_at: float = 0.0
+    paused_since: float | None = None
+
+
 class LiveActivity:
     def __init__(self, bridge, attributes_for, is_visible, ma_url: str, ma_token: str) -> None:
         self.bridge, self.attributes_for, self.is_visible = bridge, attributes_for, is_visible
         self.ma_url, self.ma_token = ma_url, ma_token
-        self.start_token = ""       # Push-to-Start der App
-        self.token = ""             # Update-Token der laufenden Karte
-        self.player_id = ""
-        self.started_at = 0.0       # Beginn der laufenden Karte
-        self.started = False        # in diesem Abschnitt schon geöffnet
-        self.local_player_id = ""   # das iPhone selbst: hat die Systemkarte
-        self.last: dict | None = None
-        self.last_at = 0.0
-        self.paused_since: float | None = None
-        self.idle_since: float | None = None
-        self.playing_since: float | None = None
+        self.start_token = ""                       # Push-to-Start der App
+        self.cards: dict[str, Card] = {}            # Update-Token → Karte
+        self.started: dict[str, float] = {}         # Player → in diesem Abschnitt geöffnet um
+        self.local_player_id = ""                   # das iPhone selbst: hat die Systemkarte
+        self.idle_since: dict[str, float] = {}
+        self.playing_since: dict[str, float] = {}
         self.thumbs: dict[str, str | None] = {}
+        self.thumb_missed: dict[str, float] = {}
         self._event = asyncio.Event()
 
     # -- Persistenz
     def dump(self) -> dict:
-        return {"start_token": self.start_token, "token": self.token, "player_id": self.player_id,
-                "started_at": self.started_at, "started": self.started, "local_player_id": self.local_player_id}
+        return {"start_token": self.start_token, "local_player_id": self.local_player_id, "started": self.started,
+                "cards": [{"token": c.token, "player_id": c.player_id, "started_at": c.started_at}
+                          for c in self.cards.values()]}
 
     def load(self, data: dict) -> None:
-        for key in ("start_token", "token", "player_id", "local_player_id"):
+        for key in ("start_token", "local_player_id"):
             setattr(self, key, str(data.get(key) or ""))
-        self.started_at, self.started = float(data.get("started_at") or 0), bool(data.get("started"))
+        started, cards = data.get("started"), data.get("cards")
+        if cards is None and data.get("token"):     # Stand bis 0.3.x: genau eine Karte
+            cards = [data]
+        self.cards = {c["token"]: Card(c["token"], str(c.get("player_id") or ""), float(c.get("started_at") or 0))
+                      for c in cards or [] if c.get("token")}
+        self.started = {k: float(v) for k, v in started.items()} if isinstance(started, dict) else \
+            {c.player_id: c.started_at for c in self.cards.values()}
 
-    def forget_card(self) -> None:
-        self.token, self.player_id, self.started_at = "", "", 0.0
-        self.last, self.paused_since = None, None
+    def card_for(self, player_id: str) -> Card | None:
+        return next((c for c in self.cards.values() if c.player_id == player_id), None)
 
     def forget_tokens(self) -> None:
         """Der Kanal beim Relay ist weg: Alle Anmeldungen sind hinfällig."""
-        self.forget_card()
+        self.cards.clear()
         self.start_token = ""
 
     # -- Takt
@@ -216,109 +240,121 @@ class LiveActivity:
         return content_state(player, queue, attrs, now), attrs
 
     async def step(self, now: float) -> None:
-        if not self.bridge.server_id or not self.bridge.players or not (self.start_token or self.token):
+        if not self.bridge.server_id or not self.bridge.players or not (self.start_token or self.cards):
             return
-        playing = self.candidates()
-        if self.token:
-            await self.keep(playing, now)
-        if not self.token:
-            await self.open(playing, now)
+        for card in list(self.cards.values()):
+            if card.token in self.cards:
+                await self.keep(card, now)
+        await self.open(self.candidates(), now)
 
-    async def keep(self, playing: list[dict], now: float) -> None:
-        player = self.bridge.players.get(self.player_id)
+    async def keep(self, card: Card, now: float) -> None:
+        player = self.bridge.players.get(card.player_id)
         state, attrs = self.state_for(player, now) if player else (None, None)
-        if state is None and self.last is not None:
+        leader = (player or {}).get("active_source")
+        if leader and leader != card.player_id and leader in self.bridge.players \
+                and (player or {}).get("state") == "playing":
+            # Jetzt Mitglied einer Gruppe: Die steht auf der Karte ihres Leaders.
+            await self.end(card, "gehört zu einer Gruppe")
+            return
+        if state is None and card.last is not None:
             # Player weg oder leere Warteschlange: letzter Stand, angehalten.
-            state = {k: v for k, v in self.last.items() if k not in _TIMELINE} | {"isPlaying": False}
+            state = {k: v for k, v in card.last.items() if k not in _TIMELINE} | {"isPlaying": False}
         if state and state["isPlaying"]:
-            self.paused_since = None
-            if self.started_at and now - self.started_at > MAX_AGE and self.start_token:
-                await self.end("Höchstdauer")
+            card.paused_since = None
+            if card.started_at and now - card.started_at > MAX_AGE and self.start_token:
+                await self.end(card, "Höchstdauer")
                 return
         else:
-            self.paused_since = self.paused_since or now
-            others = [p for p in playing if p["player_id"] != self.player_id]
-            if others and self.start_token:
-                # Der Name des Players steht fest in der Karte: neue Karte statt Update.
-                await self.end("anderer Player spielt")
-                return
-            if now - self.paused_since > PAUSE_GRACE:
-                await self.end("Pause")
+            card.paused_since = card.paused_since or now
+            if now - card.paused_since > PAUSE_GRACE:
+                await self.end(card, "Pause")
                 return
         if state is None:
             return
-        art = change_kind(self.last, state)
-        if art == "position" and now - self.last_at < POSITION_MIN_INTERVAL:
+        art = change_kind(card.last, state)
+        if art == "position" and now - card.last_at < POSITION_MIN_INTERVAL:
             return
         # Radio und Pause haben kein Titelende; die Frist rechtzeitig erneuern.
-        renew = "endsAt" not in state and now - self.last_at > OPEN_FRESHNESS / 2
+        renew = "endsAt" not in state and now - card.last_at > OPEN_FRESHNESS / 2
         if art == "none" and not renew:
             return
         thumb = await self.thumb(attrs)
-        devices = await self.push("update", state, thumb, now, priority=10 if art == "content" else 5)
+        devices = await self.push("update", state, thumb, now, card=card, priority=10 if art == "content" else 5)
         if devices is None:
             return  # Relay nicht erreichbar: beim nächsten Takt noch einmal
         if devices == 0:
             # Apple kennt das Token nicht mehr: weggewischt oder abgelaufen.
             log.info("Karte gibt es nicht mehr — neue erst beim nächsten Abschnitt")
-            self.forget_card()
+            self.cards.pop(card.token, None)
             self.bridge.save_state()
             return
-        self.last, self.last_at = state, now
+        card.last, card.last_at = state, now
 
     async def open(self, playing: list[dict], now: float) -> None:
-        if not playing:
-            self.playing_since = None
-            self.idle_since = self.idle_since or now
-            if self.started and now - self.idle_since > PAUSE_GRACE:
-                self.started = False
-                self.bridge.save_state()
-            return
-        self.idle_since = None
-        self.playing_since = self.playing_since or now
-        if self.started or not self.start_token:
-            return
-        if now - self.playing_since < START_DELAY:
-            asyncio.get_running_loop().call_later(START_DELAY, self.wake)
-            return
-        player = playing[0]
-        state, attrs = self.state_for(player, now)
-        if state is None:
-            return
-        devices = await self.push("start", state, await self.thumb(attrs), now, player=player)
-        if devices:
-            self.started, self.started_at = True, now
+        ids = [p["player_id"] for p in playing]
+        self.playing_since = {i: self.playing_since.get(i, now) for i in ids}
+        # Ein neuer Abschnitt beginnt, wenn der Player lange genug still war.
+        self.idle_since = {i: self.idle_since.get(i, now) for i in self.started if i not in ids}
+        over = [i for i, since in self.idle_since.items() if now - since > PAUSE_GRACE and not self.card_for(i)]
+        for i in over:
+            del self.started[i]
+        if over:
             self.bridge.save_state()
+        if not self.start_token:
+            return
+        waiting = [p for p in playing if p["player_id"] not in self.started and not self.card_for(p["player_id"])]
+        for player in sorted(waiting, key=lambda p: self.playing_since[p["player_id"]]):
+            pid = player["player_id"]
+            if now - self.playing_since[pid] < START_DELAY:
+                asyncio.get_running_loop().call_later(START_DELAY, self.wake)
+                continue
+            state, attrs = self.state_for(player, now)
+            if state is None or not await self.make_room(now):
+                continue
+            devices = await self.push("start", state, await self.thumb(attrs), now, player=player)
+            if devices:
+                self.started[pid] = now
+                self.bridge.save_state()
 
-    def closing_state(self) -> dict:
+    async def make_room(self, now: float) -> bool:
+        """Platz für eine weitere Karte; notfalls weicht die am längsten pausierte."""
+        pending = [i for i, at in self.started.items() if now - at < PENDING and not self.card_for(i)]
+        if len(self.cards) + len(pending) < MAX_CARDS:
+            return True
+        paused = [c for c in self.cards.values() if c.paused_since]
+        return bool(paused) and await self.end(min(paused, key=lambda c: c.paused_since), "Platz für einen spielenden Player")
+
+    def closing_state(self, card: Card) -> dict:
         """Letzter Stand, angehalten. iOS verwirft einen Ende-Push ohne
         `content-state` stillschweigend, deshalb nie ohne Zustand senden —
         auch nicht nach einem Neustart der Brücke, wenn der Player weg ist."""
-        state = self.last
-        player = self.bridge.players.get(self.player_id)
+        state = card.last
+        player = self.bridge.players.get(card.player_id)
         if state is None and player:
             state, _ = self.state_for(player, time.time())
-        blank = {"playerId": self.player_id, "title": "", "artist": "", "isRadio": False,
+        blank = {"playerId": card.player_id, "title": "", "artist": "", "isRadio": False,
                  "isSpokenWord": False, "isFavorite": False, "isStalled": False}
         return blank | {k: v for k, v in (state or {}).items() if k not in _TIMELINE} | {"isPlaying": False}
 
-    async def end(self, reason: str) -> None:
+    async def end(self, card: Card, reason: str) -> bool:
         log.info("Karte beenden: %s", reason)
-        token = self.token
-        if await self.push("end", self.closing_state(), None, time.time()) is None:
-            return
-        self.forget_card()
-        self.started = False
-        self.playing_since = None
+        if await self.push("end", self.closing_state(card), None, time.time(), card=card) is None:
+            return False
+        self.cards.pop(card.token, None)
+        self.started.pop(card.player_id, None)
+        self.playing_since.pop(card.player_id, None)
         self.bridge.save_state()
         # Nicht sofort abmelden: Der Relay stellt den letzten Push aus der
         # Warteschlange zu und kennt das Ziel schon.
-        await self.bridge.relay_unregister("live_activity", token)
+        await self.bridge.relay_unregister("live_activity", card.token)
+        return True
 
     async def push(self, event: str, state: dict | None, thumb: str | None, now: float,
-                   player: dict | None = None, priority: int = 10) -> int | None:
+                   player: dict | None = None, card: Card | None = None, priority: int = 10) -> int | None:
         """Anzahl der Geräte, None bei einem Fehler."""
         body = {"channel_secret": self.bridge.channel_secret, "event": event, "priority": priority}
+        if card:
+            body["activity_token"] = card.token
         if state is not None:
             body["content_state"] = state
             body["stale_date"] = stale_date(state, now)
@@ -334,8 +370,8 @@ class LiveActivity:
             if len(json.dumps(full, ensure_ascii=False).encode()) <= MAX_BODY:
                 body["content_state"] = full["content_state"]
         status, devices = await self.bridge.relay_activity(body)
-        log.info("Karte %s titel=%r spielt=%s bild=%s → %s, Geräte %s", event, (state or {}).get("title"),
-                 (state or {}).get("isPlaying"), "artworkThumb" in body.get("content_state", {}), status, devices)
+        log.info("Karte %s player=%s titel=%r spielt=%s bild=%s → %s, Geräte %s", event,
+                 (state or {}).get("playerId"), (state or {}).get("title"), (state or {}).get("isPlaying"), "artworkThumb" in body.get("content_state", {}), status, devices)
         if status == 404:
             self.bridge.channel_gone()
             return None
@@ -347,9 +383,12 @@ class LiveActivity:
         if not key:
             return None
         if key not in self.thumbs:
+            if time.monotonic() - self.thumb_missed.get(key, -60) < 60:
+                return None
             data = await self.fetch_cover(attrs)
             if data is None:
-                return None  # nicht merken: beim nächsten Push neu versuchen
+                self.thumb_missed = {key: time.monotonic()}  # in einer Minute neu versuchen
+                return None
             if len(self.thumbs) > 50:
                 self.thumbs.clear()
             self.thumbs[key] = await asyncio.to_thread(thumbnail, data)
@@ -390,10 +429,13 @@ class LiveActivity:
         if isinstance(local, str) and local:
             self.local_player_id = local
         if kind == "activity_end":
-            if token == self.token:
+            card = self.cards.pop(token, None)
+            if card:
                 # Die App hat die Karte beendet oder gesehen, dass sie weg ist.
-                self.forget_card()
-                self.started = bool(self.candidates())
+                # Spielt der Player weiter, bleibt sie in diesem Abschnitt weg —
+                # außer es gibt schon eine zweite für ihn.
+                if not any(p["player_id"] == card.player_id for p in self.candidates()):
+                    self.started.pop(card.player_id, None)
                 await self.bridge.relay_unregister("live_activity", token)
             return 204
         if kind == "activity_start":
@@ -406,30 +448,35 @@ class LiveActivity:
                     await self.bridge.relay_unregister("live_activity_start", old)
             return status
         player_id = str(body.get("player_id") or "")
-        if token == self.token:
-            if player_id and player_id != self.player_id:
-                self.player_id, self.last = player_id, None
+        card = self.cards.get(token)
+        if card:
+            if player_id and player_id != card.player_id:
+                # Die App zeigt auf dieser Karte jetzt einen anderen Player.
+                card.player_id, card.last, card.paused_since = player_id, None, None
+                self.started[player_id] = time.time()
             return 200
         status = await self.bridge.register_token("live_activity", token)
         if status == 204:
-            old, self.token = self.token, token
+            old = self.card_for(player_id)
             # Hat Apple nur das Token gewechselt, läuft dieselbe Karte weiter und
             # ihr Alter zählt weiter; sonst ist sie eben erst geöffnet.
-            if not (old and player_id == self.player_id):
-                self.started_at = time.time()
-            self.player_id, self.last, self.paused_since = player_id, None, None
-            self.started = True
+            self.cards[token] = Card(token, player_id, old.started_at if old else time.time())
+            self.started[player_id] = time.time()
             if old:
-                await self.bridge.relay_unregister("live_activity", old)
+                self.cards.pop(old.token, None)
+                await self.bridge.relay_unregister("live_activity", old.token)
         return status
 
     async def switch_off(self, mine: set[str]) -> int:
-        gone = [(k, t) for k, t in (("live_activity_start", self.start_token), ("live_activity", self.token))
-                if t and t in mine]
-        if any(k == "live_activity" for k, _ in gone):
-            self.forget_card()
-        if any(k == "live_activity_start" for k, _ in gone):
-            self.start_token, self.started = "", False
+        """Abmelden, was die App nennt. Nennt sie ihr Start-Token, gehören ihr
+        alle Karten: Die Brücke kennt nur ein Gerät."""
+        start = self.start_token if self.start_token in mine else ""
+        cards = [t for t in self.cards if start or t in mine]
+        for token in cards:
+            del self.cards[token]
+        if start:
+            self.start_token, self.started = "", {}
+        gone = ([("live_activity_start", start)] if start else []) + [("live_activity", t) for t in cards]
         for kind, token in gone:
             await self.bridge.relay_unregister(kind, token)
         return len(gone)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0
+
+- Every player that is playing now has its own Live Activity, up to three at once. Each shows the player's name and is updated on its own; a group stays one card. Needs Mobile MA 5.1 or later.
+- When a fourth player starts, it takes the place of the card that has been paused longest. Cards of players that are playing stay.
+- The status page no longer reloads as a whole. “Now playing” and the status update by themselves every few seconds.
+- The status page lists every player that is playing, not only the one on the Lock Screen.
+- “Now playing” has the same buttons as the card: favorite, previous, play/pause and next, or 15 seconds back and 30 seconds forward for audiobooks and podcasts. They appear only when you open the page through Home Assistant, because port 8090 has no sign-in.
+- A player you pause stays on the page for 15 minutes, so you can resume it there.
+
 ## 0.3.1
 
 - The Live Activity and the status page now show the artwork. Before, the bridge often read only the first part of the image and left the artwork out.

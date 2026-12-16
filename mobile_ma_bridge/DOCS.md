@@ -81,8 +81,10 @@ add-on's data folder. There is nothing to copy by hand.
   bridge forgets its push tokens and stops sending until you switch it on
   again.
 - **The Live Activity** is Mobile MA's own card on the Lock Screen and in the
-  Dynamic Island. With version 0.3.0 and Mobile MA 5.1 the bridge opens it when
-  a player starts, updates it, and closes it 15 minutes after playback stops.
+  Dynamic Island. With Mobile MA 5.1 the bridge opens one for every player that
+  starts, up to three at once, updates it, and closes it 15 minutes after that
+  player stops. A group is one card. A fourth player takes the place of the card
+  that has been paused longest.
   Swipe it away and it stays away until playback has paused for 15 minutes. It
   does not appear for playback on the iPhone itself. Switch it off in
   Mobile MA › Settings › Playback.
@@ -126,7 +128,7 @@ Your Music Assistant token never leaves the bridge.
 | `MA_URL und MA_TOKEN sind Pflicht` | Configuration is incomplete. |
 | `MA-Verbindung: … neuer Versuch` | Server not reachable, or the token was rejected. |
 | `relay register … → 400` | The push relay did not accept the registration. |
-| `Karte start … → 202, Geräte 1` | The Live Activity was opened. `Geräte 0` means no device is registered for it. |
+| `Karte start … → 202, Geräte 1` | The Live Activity was opened. `Geräte 0` means no device is registered for it. `Karte update` and `Karte end` follow; `player=` says which card. |
 | `push update … → 202` | A push was handed to the relay. |
 | `Relay kennt den Kanal nicht mehr` | The relay dropped the channel; open Mobile MA once so it registers again. |
 

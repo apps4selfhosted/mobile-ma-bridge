@@ -47,7 +47,11 @@ import panel
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.3.1"
+BRIDGE_VERSION = "0.4.0"
+# Über die Seitenleiste von Home Assistant kommt jede Anfrage von dieser festen
+# Adresse im internen Netz, und Home Assistant hat die Anmeldung geprüft. Port
+# 8090 im Heimnetz hat keine Anmeldung — dort gibt es keine Tasten.
+INGRESS = "172.30.32.2"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
 
@@ -321,6 +325,8 @@ class Bridge:
         self.http: aiohttp.ClientSession | None = None
         self.publish_task: asyncio.Task | None = None
         self.ws = None
+        self.waiting: dict[str, tuple[asyncio.Future, list]] = {}  # offene Befehle
+        self.recent: dict[str, float] = {}  # Player → zuletzt spielend gesehen (Statusseite)
         self.fetching: set[str] = set()
         self.last_push_at: dict[str, float] = {}
         self.followup: asyncio.Task | None = None
@@ -560,8 +566,37 @@ class Bridge:
             except Exception as e:
                 log.warning("MA-Verbindung: %s — neuer Versuch in %ss", e, delay)
             self.ws = None
+            for answer, _ in self.waiting.values():
+                if not answer.done():
+                    answer.set_exception(ConnectionError("Verbindung getrennt"))
+            self.waiting.clear()
             await asyncio.sleep(delay)
             delay = min(30, delay * 2)
+
+    async def call(self, command: str, args: dict | None = None) -> dict | None:
+        """Befehl bei laufender Verbindung. Die Antwort liefert `handle` — selbst
+        lesen darf hier niemand, das tut schon die Empfangsschleife."""
+        if self.ws is None:
+            raise ConnectionError("nicht mit Music Assistant verbunden")
+        mid, answer = str(uuid.uuid4()), asyncio.get_running_loop().create_future()
+        self.waiting[mid] = (answer, [])
+        try:
+            await self.ws.send(json.dumps({"message_id": mid, "command": command, "args": args or {}}))
+            return await asyncio.wait_for(answer, 10)
+        finally:
+            self.waiting.pop(mid, None)
+
+    def resolve(self, msg: dict) -> None:
+        answer, parts = self.waiting.get(msg.get("message_id"), (None, []))
+        if answer is None or answer.done():
+            return
+        result = msg.get("result")
+        if msg.get("error_code") is not None:
+            answer.set_exception(RuntimeError(str(msg.get("details") or msg["error_code"])))
+        elif msg.get("partial"):
+            parts.extend(result or [])
+        else:
+            answer.set_result(parts + (result or []) if parts else result)
 
     async def command(self, ws, command: str, args: dict | None = None) -> dict:
         mid = str(uuid.uuid4())
@@ -612,7 +647,7 @@ class Bridge:
 
         async def fetch():
             try:
-                q = await self.command(self.ws, "player_queues/get", {"queue_id": player_id})
+                q = await self.call("player_queues/get", {"queue_id": player_id})
                 if q and q.get("queue_id"):
                     self.queues[q["queue_id"]] = q
                     log.info("Warteschlange nachgeladen: %s", q["queue_id"])
@@ -624,6 +659,9 @@ class Bridge:
         asyncio.create_task(fetch())
 
     def handle(self, msg: dict) -> None:
+        if "message_id" in msg and "event" not in msg:
+            self.resolve(msg)
+            return
         ev = msg.get("event")
         data = msg.get("data")
         oid = msg.get("object_id")
@@ -767,22 +805,31 @@ class Bridge:
                                   "connected": self.ws is not None, "players": len(self.players),
                                   "sessions": {sid: info.get("player_id") for sid, info in self.sessions.items()},
                                   "startTokens": 1 if self.start_token else 0,
-                                  "card": {"paired": bool(self.activity.start_token), "running": bool(self.activity.token)}})
+                                  "card": {"paired": bool(self.activity.start_token), "running": len(self.activity.cards)}})
 
     # -- Seite (Home-Assistant-Seitenleiste per Ingress, Docker unter /)
     async def now_playing(self) -> list[dict]:
-        """Was die Fernsitzung und die Karte gerade zeigen; ohne Anmeldung der
-        erste spielende Player."""
-        ids = [i.get("player_id") for i in self.sessions.values()] + [self.activity.player_id]
+        """Alles, was gerade läuft, dazu eine Viertelstunde lang, was eben noch
+        lief: Wer hier auf Pause drückt, will dort auch fortsetzen. Die
+        Reihenfolge bleibt stehen; zuerst kommt, was Fernsitzung und Karte zeigen."""
+        ids = [i.get("player_id") for i in self.sessions.values()] + [c.player_id for c in self.activity.cards.values()]
         shown = [self.players[i] for i in dict.fromkeys(ids) if i in self.players]
-        # Die Anmeldung hängt am Player von damals. Spielt er nicht, aber ein
-        # anderer, ist der andere das, was läuft.
-        playing = [p for p in shown if p.get("state") == "playing"] or self.activity.candidates()[:1]
-        entries = []
-        for player in playing or shown[:1]:
+        # Mitglieder einer Gruppe haben den Leader als Quelle und stehen dort.
+        def own(p: dict) -> bool:
+            return is_visible(p) and p.get("active_source") in (None, "", p["player_id"])
+        now = time.time()
+        playing = [p for p in shown if p.get("state") == "playing"]
+        playing += [p for p in self.players.values() if p not in playing and p.get("state") == "playing" and own(p)]
+        for player in playing:
+            self.recent[player["player_id"]] = now
+        self.recent = {i: at for i, at in self.recent.items()
+                       if now - at < activity.PAUSE_GRACE and i in self.players}
+        playing = [p for i in self.recent if (p := self.players[i]) in playing or own(p)]
+
+        async def entry(player: dict) -> dict | None:
             state, attrs = self.activity.state_for(player, time.time())
             if not state:
-                continue
+                return None
             # Gruppe samt Mitgliedern nennen, ohne den Namen zu wiederholen.
             names = [player.get("name") or player["player_id"]]
             names += [n for c in (player.get("group_childs") or []) if (n := (self.players.get(c) or {}).get("name"))]
@@ -790,16 +837,73 @@ class Bridge:
                 thumb = await asyncio.wait_for(self.activity.thumb(attrs), 3)
             except Exception:
                 thumb = None  # die Seite wartet nicht auf ein Cover
-            entries.append({"title": state["title"], "artist": state["artist"], "playing": state["isPlaying"],
-                            "speakers": list(dict.fromkeys(names)), "thumb": thumb})
-        return entries
+            return {"title": state["title"], "artist": state["artist"], "playing": state["isPlaying"],
+                    "player_id": player["player_id"], "radio": state["isRadio"], "spoken": state["isSpokenWord"],
+                    "favorite": state["isFavorite"] if state.get("trackUri") else None,
+                    "speakers": list(dict.fromkeys(names)), "thumb": thumb}
 
-    async def handle_panel(self, request: web.Request) -> web.Response:
-        status = {"version": BRIDGE_VERSION, "connected": self.ws is not None,
+        return [e for e in await asyncio.gather(*map(entry, playing or shown[:1])) if e]
+
+    async def control(self, player_id: str, action: str) -> None:
+        """Eine Taste der Seite. Ausgeführt wird nur, was hier steht, und nur an
+        sichtbaren Playern; Titel und Position kennt die Brücke selbst."""
+        player, queue = self.players.get(player_id), self.queues.get(player_id) or {}
+        if not player or not is_visible(player):
+            raise LookupError("Player unbekannt")
+        target = {"player_id": player_id}
+        item = queue.get("current_item") or {}
+        media = item.get("media_item") or {}
+        if action in ("play", "pause", "next", "previous"):
+            await self.call(f"players/cmd/{action}", target)
+        elif action in ("back", "forward"):
+            position = float(queue.get("elapsed_time") or 0)
+            if player.get("state") == "playing":
+                position += (time.time() - float(queue.get("elapsed_time_last_updated") or time.time())) \
+                    * float(queue.get("playback_speed") or 1)
+            position += -15 if action == "back" else 30
+            if item.get("duration"):
+                position = min(position, item["duration"] - 1)
+            await self.call("players/cmd/seek", target | {"position": int(max(0, position))})
+        elif action == "favorite" and media.get("uri"):
+            await self.call("music/favorites/add_item", {"item": media["uri"]})
+            media["favorite"] = True
+        elif action == "unfavorite" and media.get("uri"):
+            # Der Server entfernt nur über die Kennung in der Bibliothek.
+            entry = media if media.get("provider") == "library" else await self.call("music/item_by_uri", {"uri": media["uri"]})
+            if entry and entry.get("provider") == "library":
+                await self.call("music/favorites/remove_item",
+                                {"media_type": media["media_type"], "library_item_id": entry["item_id"]})
+            media["favorite"] = False
+        else:
+            raise LookupError("Taste unbekannt")
+        if "favorite" in action:
+            self.schedule_publish()
+
+    async def handle_control(self, request: web.Request) -> web.Response:
+        if request.remote != INGRESS:
+            return web.json_response({"error": "nur über Home Assistant"}, status=403)
+        try:
+            body = await request.json()
+            await self.control(str(body.get("player_id") or ""), str(body.get("action") or ""))
+        except LookupError as e:
+            return web.json_response({"error": str(e)}, status=404)
+        except Exception as e:
+            log.info("Taste: %s", e or type(e).__name__)
+            return web.json_response({"error": "Music Assistant hat den Befehl nicht ausgeführt"}, status=502)
+        return web.json_response({"ok": True})
+
+    async def panel_status(self, request: web.Request) -> dict:
+        return {"controls": request.remote == INGRESS, "version": BRIDGE_VERSION, "connected": self.ws is not None,
                   "server_version": self.server_version, "players": len(self.players),
                   "sessions": len(self.sessions), "start": bool(self.start_token),
                   "now": await self.now_playing() if self.ws is not None else []}
-        body = panel.render(panel.language(request.headers.get("Accept-Language")), status)
+
+    async def handle_live(self, request: web.Request) -> web.Response:
+        blocks = panel.live(panel.language(request.headers.get("Accept-Language")), await self.panel_status(request))
+        return web.json_response(blocks, headers={"Cache-Control": "no-store"})
+
+    async def handle_panel(self, request: web.Request) -> web.Response:
+        body = panel.render(panel.language(request.headers.get("Accept-Language")), await self.panel_status(request))
         return web.Response(text=body, content_type="text/html", headers={"Cache-Control": "no-store"})
 
     async def handle_asset(self, request: web.Request) -> web.Response:
@@ -824,6 +928,8 @@ async def main() -> None:
     app.router.add_post("/v1/session", bridge.handle_session)
     app.router.add_get("/healthz", bridge.handle_health)
     app.router.add_get("/", bridge.handle_panel)
+    app.router.add_get("/live", bridge.handle_live)
+    app.router.add_post("/control", bridge.handle_control)
     app.router.add_get("/{name}", bridge.handle_asset)
     host, port = BRIDGE_LISTEN.rsplit(":", 1)
     # Kein Zugriffsprotokoll: Der Healthcheck fragt alle 30 Sekunden und füllte
