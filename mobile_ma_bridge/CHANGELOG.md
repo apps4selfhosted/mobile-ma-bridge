@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.1
+
+- The heart on the Live Activity and on the status page now shows whether the track is one of your favorites, and keeps showing it. Before, Music Assistant did not update the track after a change, so the bridge sent the old state again with the next update. The bridge now follows favorite changes, looks the state up once per track, and takes the change Mobile MA reports when you tap the heart on the card (Mobile MA 5.2 or later).
+- Music Assistant 2.11 keeps favorites per user. The heart matches yours when the bridge uses a token of your own Music Assistant user.
+
 ## 0.4.0
 
 - Every player that is playing now has its own Live Activity, up to three at once. Each shows the player's name and is updated on its own; a group stays one card. Needs Mobile MA 5.1 or later.

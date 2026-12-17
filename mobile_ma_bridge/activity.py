@@ -58,10 +58,13 @@ def _media(queue: dict | None, player: dict) -> tuple[dict, dict]:
     return item, item.get("media_item") or {}
 
 
-def content_state(player: dict, queue: dict | None, attrs: dict | None, now: float) -> dict | None:
+def content_state(player: dict, queue: dict | None, attrs: dict | None, now: float,
+                  favorites: dict | None = None) -> dict | None:
     """Der `ContentState` der App. Pflichtfelder stehen immer drin, fehlende
     Werte werden weggelassen (nie null). `attrs` ist der Sitzungsstand derselben
-    Player/Queue-Lage (`attributes_for`), damit beide Karten dasselbe zeigen."""
+    Player/Queue-Lage (`attributes_for`), damit beide Karten dasselbe zeigen.
+    `favorites` (URI → Favorit) geht vor dem Feld im Queue-Eintrag: Das hält
+    der Server nach einem Favoritenwechsel nicht nach (#1204)."""
     if not attrs or not attrs.get("title"):
         return None
     external = bool(player.get("active_source")) and player["active_source"] != player["player_id"]
@@ -84,7 +87,7 @@ def content_state(player: dict, queue: dict | None, attrs: dict | None, now: flo
     state = {
         "playerId": player["player_id"], "title": title[:150], "artist": artist[:150],
         "isPlaying": playing, "isRadio": radio, "isSpokenWord": spoken,
-        "isFavorite": bool(media.get("favorite")), "isStalled": False,
+        "isFavorite": favorite_of(media, favorites), "isStalled": False,
     }
     if player.get("name"):
         state["playerName"] = str(player["name"])[:80]
@@ -110,6 +113,17 @@ def content_state(player: dict, queue: dict | None, attrs: dict | None, now: flo
     if key:
         state["artworkFileName"] = cover_file(key)
     return state
+
+
+def favorite_of(media: dict, favorites: dict | None) -> bool:
+    """Herz der Karte: zuerst der gemerkte Stand je URI, sonst das Feld im
+    Queue-Eintrag. Unter MA 2.11 ist das Feld je Nutzer und nach einem
+    Favoritenwechsel veraltet; der Merker kommt von der App, von
+    Favoriten-Ereignissen und vom Nachschlagen beim Titelwechsel (#1204)."""
+    uri = media.get("uri")
+    if uri and favorites and uri in favorites:
+        return bool(favorites[uri])
+    return bool(media.get("favorite"))
 
 
 def cover_file(artwork_key: str) -> str:
@@ -237,7 +251,7 @@ class LiveActivity:
     def state_for(self, player: dict, now: float) -> tuple[dict | None, dict | None]:
         queue = self.bridge.queues.get(player["player_id"])
         attrs = self.attributes_for(self.bridge.session_id, player, queue, self.bridge.players)
-        return content_state(player, queue, attrs, now), attrs
+        return content_state(player, queue, attrs, now, getattr(self.bridge, "favorites", None)), attrs
 
     async def step(self, now: float) -> None:
         if not self.bridge.server_id or not self.bridge.players or not (self.start_token or self.cards):

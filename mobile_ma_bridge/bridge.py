@@ -47,7 +47,7 @@ import panel
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.4.0"
+BRIDGE_VERSION = "0.4.1"
 # Über die Seitenleiste von Home Assistant kommt jede Anfrage von dieser festen
 # Adresse im internen Netz, und Home Assistant hat die Anmeldung geprüft. Port
 # 8090 im Heimnetz hat keine Anmeldung — dort gibt es keine Tasten.
@@ -328,6 +328,14 @@ class Bridge:
         self.waiting: dict[str, tuple[asyncio.Future, list]] = {}  # offene Befehle
         self.recent: dict[str, float] = {}  # Player → zuletzt spielend gesehen (Statusseite)
         self.fetching: set[str] = set()
+        # #1204: Herz je URI. Der Server hält das Feld im Queue-Eintrag nach
+        # einem Favoritenwechsel nicht nach, unter MA 2.11 gilt es zudem je
+        # Nutzer. Gespeist von der App, von Favoriten-Ereignissen und vom
+        # Nachschlagen beim Titelwechsel; geht in Karte und Statusseite vor.
+        self.favorites: dict[str, bool] = {}
+        self.favorite_lookups: set[str] = set()
+        self.favorite_missed: dict[str, float] = {}     # URI → letzter vergeblicher Versuch
+        self.favorite_from_app: dict[str, float] = {}   # URI → letzte Meldung der App
         self.last_push_at: dict[str, float] = {}
         self.followup: asyncio.Task | None = None
         self.channel_id = CHANNEL_ID
@@ -607,6 +615,8 @@ class Bridge:
             if msg.get("message_id") != mid:
                 if "event" in msg:
                     self.handle(msg)
+                elif "message_id" in msg:
+                    self.resolve(msg)   # Antwort auf einen `call` aus der Zeit des Ladens
                 continue
             if msg.get("error_code") is not None:
                 raise RuntimeError(f"{command}: {msg.get('details')}")
@@ -631,6 +641,11 @@ class Bridge:
                 except Exception as e:
                     log.debug("queue %s: %s", p["player_id"], e)
         log.info("Zustand: %d Player, %d Queues", len(self.players), len(self.queues))
+        # #1204: Nach dem (Wieder-)Verbinden gilt der Stand des Servers neu.
+        self.favorites.clear()
+        self.favorite_missed.clear()
+        for uri in self.current_uris():
+            self.lookup_favorite(uri)
         self.schedule_publish()
 
     def ensure_queue(self, player_id: str) -> None:
@@ -651,12 +666,80 @@ class Bridge:
                 if q and q.get("queue_id"):
                     self.queues[q["queue_id"]] = q
                     log.info("Warteschlange nachgeladen: %s", q["queue_id"])
+                    if uri := self.current_uri(q):
+                        self.lookup_favorite(uri)
                     self.schedule_publish()
             except Exception as e:
                 log.debug("queue %s: %s", player_id, e)
             finally:
                 self.fetching.discard(player_id)
         asyncio.create_task(fetch())
+
+    FAVORITES_KEPT = 512
+    FAVORITE_RETRY = 300.0   # nach einem vergeblichen Nachschlagen Ruhe (Sekunden)
+
+    def note_favorite(self, uri: str, favorite: bool) -> bool:
+        """Merkt den Favoritenstand einer URI. Ändert er sich, werden Karten und
+        Seite aktualisiert. Gibt zurück, ob er sich geändert hat."""
+        if not uri:
+            return False
+        changed = self.favorites.get(uri) != favorite
+        self.favorites.pop(uri, None)
+        self.favorites[uri] = favorite
+        while len(self.favorites) > self.FAVORITES_KEPT:
+            self.favorites.pop(next(iter(self.favorites)))
+        if changed:
+            log.info("Favorit %s: %s", uri[:40], favorite)
+            self.schedule_publish()
+        return changed
+
+    @staticmethod
+    def current_uri(queue: dict | None) -> str | None:
+        return (((queue or {}).get("current_item") or {}).get("media_item") or {}).get("uri")
+
+    def current_uris(self) -> set[str]:
+        return {u for q in self.queues.values() if (u := self.current_uri(q))}
+
+    def lookup_favorite(self, uri: str) -> None:
+        """Fragt den Server nach dem Favoritenstand (im Kontext des
+        Brückennutzers). Läuft im Hintergrund; doppelte Anfragen entfallen,
+        nach einem vergeblichen Versuch ist einige Minuten Ruhe. Eine Meldung
+        der App, die während der Anfrage kommt, gewinnt."""
+        if not uri or uri in self.favorite_lookups or not self.ws:
+            return
+        if time.monotonic() - self.favorite_missed.get(uri, -self.FAVORITE_RETRY) < self.FAVORITE_RETRY:
+            return
+        self.favorite_lookups.add(uri)
+        started = time.monotonic()
+
+        async def fetch():
+            try:
+                entry = await self.call("music/item_by_uri", {"uri": uri})
+                if not isinstance(entry, dict) or "favorite" not in entry \
+                        or not isinstance(entry["favorite"], (bool, type(None))):
+                    raise LookupError("kein Favoritenstand")
+                if self.favorite_from_app.get(uri, 0) < started:
+                    self.note_favorite(uri, entry.get("favorite") is True)
+                self.favorite_missed.pop(uri, None)
+            except Exception as e:
+                self.favorite_missed[uri] = time.monotonic()
+                while len(self.favorite_missed) > self.FAVORITES_KEPT:
+                    self.favorite_missed.pop(next(iter(self.favorite_missed)))
+                log.debug("Favorit %s: %s", uri[:40], e)
+            finally:
+                self.favorite_lookups.discard(uri)
+        asyncio.create_task(fetch())
+
+    def favorite_event(self, uri: str, favorite: bool) -> None:
+        """Ein Favoritenwechsel am Server (2.11 favorite_updated, 2.10
+        media_item_updated). Das Ereignis nennt die URI der Bibliothek; läuft
+        derselbe Titel unter einer Anbieter-URI, wird diese nachgeschlagen."""
+        if not self.note_favorite(uri, favorite):
+            return
+        for current in self.current_uris():
+            if current != uri and not current.startswith("library://"):
+                self.favorite_missed.pop(current, None)
+                self.lookup_favorite(current)
 
     def handle(self, msg: dict) -> None:
         if "message_id" in msg and "event" not in msg:
@@ -677,9 +760,21 @@ class Bridge:
             self.queues.pop(oid, None)
             self.schedule_publish()
         elif ev == "queue_updated" and isinstance(data, dict) and data.get("queue_id"):
+            before = self.current_uri(self.queues.get(data["queue_id"]))
             self.queues[data["queue_id"]] = data
+            uri = self.current_uri(data)
+            if uri and uri != before:
+                self.lookup_favorite(uri)   # #1204: neuer Titel, Herz einmal nachschlagen
             log.info("queue_updated %s: %s", data["queue_id"][:10], ((data.get("current_item") or {}).get("name") or "-"))
             self.schedule_publish()
+        elif ev == "favorite_updated" and isinstance(data, dict) and data.get("uri"):
+            self.favorite_event(str(data["uri"]), data.get("favorite") is True)
+        elif ev == "media_item_updated" and isinstance(data, dict) and data.get("uri") \
+                and isinstance(data.get("favorite"), bool):
+            # MA 2.10 meldet einen Favoritenwechsel so; unter 2.11 steht hier None.
+            uri, current = str(data["uri"]), self.current_uris()
+            if uri in self.favorites or uri in current or any(not u.startswith("library://") for u in current):
+                self.favorite_event(uri, data["favorite"])
         elif ev == "queue_time_updated" and oid and isinstance(data, (int, float)):
             if oid not in self.queues:
                 self.ensure_queue(oid)
@@ -697,8 +792,10 @@ class Bridge:
         kind = body.get("kind")
         token = (body.get("token") or "").lower()
         cards = ("activity_start", "activity_update", "activity_end")
-        if kind not in ("update", "start", "off", *cards) or not token:
-            return web.json_response({"error": "kind (update|start|off|activity_*) und token nötig"}, status=400)
+        if kind not in ("update", "start", "off", "favorite", *cards) or not token:
+            return web.json_response({"error": "kind (update|start|off|favorite|activity_*) und token nötig"}, status=400)
+        if kind == "favorite":
+            return self.report_favorite(token, body)
         async with self.session_lock:
             if kind == "off":
                 extra = body.get("tokens")
@@ -707,6 +804,24 @@ class Bridge:
             if kind in cards:
                 return await self.register_activity(kind, token, body)
             return await self.register_session(kind, token, body)
+
+    def report_favorite(self, token: str, body: dict) -> web.Response:
+        """#1204: Die App hat den Favoriten gesetzt (Herz der Karte). Nur von
+        einem Gerät, dessen Token die Brücke kennt."""
+        known = {t.lower() for t in (self.start_token, self.activity.start_token, *self.activity.cards.keys(),
+                                     *(str(s.get("token") or "") for s in self.sessions.values())) if t}
+        extra = body.get("tokens")
+        offered = {str(t).lower() for t in (extra if isinstance(extra, list) else []) if t} | {token}
+        if not offered & known:
+            return web.json_response({"error": "Token unbekannt"}, status=403)
+        uri, favorite = body.get("uri"), body.get("favorite")
+        if not isinstance(uri, str) or not uri or not isinstance(favorite, bool):
+            return web.json_response({"error": "uri und favorite nötig"}, status=400)
+        self.favorite_from_app[uri] = time.monotonic()
+        while len(self.favorite_from_app) > self.FAVORITES_KEPT:
+            self.favorite_from_app.pop(next(iter(self.favorite_from_app)))
+        self.note_favorite(uri, favorite)
+        return web.json_response({"ok": True})
 
     async def register_activity(self, kind: str, token: str, body: dict) -> web.Response:
         if kind == "activity_update" and not body.get("player_id"):
@@ -866,14 +981,14 @@ class Bridge:
             await self.call("players/cmd/seek", target | {"position": int(max(0, position))})
         elif action == "favorite" and media.get("uri"):
             await self.call("music/favorites/add_item", {"item": media["uri"]})
-            media["favorite"] = True
+            self.note_favorite(media["uri"], True)
         elif action == "unfavorite" and media.get("uri"):
             # Der Server entfernt nur über die Kennung in der Bibliothek.
             entry = media if media.get("provider") == "library" else await self.call("music/item_by_uri", {"uri": media["uri"]})
             if entry and entry.get("provider") == "library":
                 await self.call("music/favorites/remove_item",
                                 {"media_type": media["media_type"], "library_item_id": entry["item_id"]})
-            media["favorite"] = False
+            self.note_favorite(media["uri"], False)
         else:
             raise LookupError("Taste unbekannt")
         if "favorite" in action:
