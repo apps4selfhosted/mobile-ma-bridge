@@ -417,6 +417,8 @@ class LiveActivity:
         elif path.startswith(("http://", "https://")):
             url = path
         else:
+            # Sichtbar machen: Bis 0.4.1 blieb eine Karte so still ohne Cover (#1206).
+            log.info("Cover: keine ladbare Quelle (%s)", (attrs.get("artworkKey") or "ohne Schlüssel").split(":", 1)[0])
             return None
         try:
             async with self.bridge.http.get(url, headers=headers) as r:

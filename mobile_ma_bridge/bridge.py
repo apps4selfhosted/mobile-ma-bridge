@@ -37,6 +37,7 @@ import time
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import aiohttp
 import websockets
@@ -182,6 +183,41 @@ def thumb_image(media: dict | None) -> dict | None:
     return None
 
 
+def artwork_source(item: dict, media: dict, player: dict) -> tuple[str | None, str | None, str]:
+    """Woher das Cover kommt: (proxy_id, path, provider). Dieselbe Reihenfolge
+    wie `Snapshot.artworkKey` in der App (#242, #758), damit der Dateiname der
+    Karte das Cover trifft, das die App abgelegt hat:
+    1. Bild zum laufenden Titel aus den Strommetadaten (Radio),
+    2. Bild des Eintrags, sonst seines Albums.
+    Zuletzt das Bild, das Music Assistant am Player meldet: Ein Sender, der nur
+    als Stream-Adresse läuft (`builtin://radio/https://…`), hat kein eigenes
+    Bild — seine Karte blieb sonst ohne Cover, während derselbe Sender aus der
+    Bibliothek auf einem anderen Player eins hatte (#1206)."""
+    live = (item.get("streamdetails") or {}).get("stream_metadata") or {}
+    live_image = live.get("image_url")
+    if isinstance(live_image, str) and live_image.startswith(("http://", "https://")):
+        return None, live_image, ""
+    thumb = thumb_image(media) or thumb_image(media.get("album"))
+    if thumb and (thumb.get("proxy_id") or thumb.get("path")):
+        return thumb.get("proxy_id"), thumb.get("path"), thumb.get("provider") or ""
+    return current_media_image(player)
+
+
+def current_media_image(player: dict) -> tuple[str | None, str | None, str]:
+    """Bild aus `current_media` wie in der App (`MAPlayerMedia.imageProxyId`):
+    Eine `/imageproxy/<id>`-Adresse des Servers wird zur proxy_id — die rohe
+    Adresse braucht eine Anmeldung. Sonst nur eine echte http(s)-Adresse."""
+    current = (player.get("current_media") or {}).get("image_url")
+    if not isinstance(current, str) or not current.startswith(("http://", "https://")):
+        return None, None, ""
+    route = urlsplit(current).path
+    if "/imageproxy/" in route:
+        proxy_id = route.rstrip("/").rsplit("/", 1)[-1]
+        if proxy_id and proxy_id != "imageproxy":
+            return proxy_id, current, ""
+    return None, current, ""
+
+
 def attributes_for(session_id: str, player: dict, queue: dict | None, players: dict) -> dict | None:
     """Sitzungsattribute für einen Player — nil, wenn nichts anzuzeigen ist."""
     # Fremde Quelle (TV-Ton am Sonos, Spotify Connect): Der Titel in der
@@ -201,13 +237,11 @@ def attributes_for(session_id: str, player: dict, queue: dict | None, players: d
     artists = ", ".join(a.get("name", "") for a in (media.get("artists") or []) if a.get("name"))
     album = (media.get("album") or {}).get("name")
     duration = item.get("duration") or media.get("duration")
-    thumb = thumb_image(media) or thumb_image(media.get("album"))
-    proxy_id = (thumb or {}).get("proxy_id")
-    path = (thumb or {}).get("path")
+    proxy_id, path, provider = artwork_source(item, media, player)
     if proxy_id:
         artwork_key = f"proxy:{proxy_id}"
     elif path:
-        artwork_key = f"url:{(thumb or {}).get('provider') or ''}|{path}"
+        artwork_key = f"url:{provider}|{path}"
     else:
         artwork_key = f"uri:{media.get('uri')}" if media.get("uri") else None
     # Geräte: Mitglieder einer Gruppe, sonst der Player selbst.
@@ -238,7 +272,7 @@ def external_attributes(session_id: str, player: dict, players: dict) -> dict | 
     title = (media.get("title") or "").strip()
     if not title:
         return None
-    path = media.get("image_url")
+    proxy_id, path, _ = current_media_image(player)
     duration = media.get("duration")
     elapsed = media.get("elapsed_time")
     members = [players[c] for c in (player.get("group_childs") or []) if c in players and is_visible(players[c])]
@@ -253,10 +287,11 @@ def external_attributes(session_id: str, player: dict, players: dict) -> dict | 
         "elapsed": float(elapsed) if elapsed is not None else None,
         "duration": float(duration) if duration and duration > 0 else None,
         "timestamp": apple_time(media.get("elapsed_time_last_updated")),
-        "artworkKey": f"url:|{path}" if path else (f"uri:{media.get('uri')}" if media.get("uri") else None),
+        "artworkKey": f"proxy:{proxy_id}" if proxy_id else (f"url:|{path}" if path
+                                                             else (f"uri:{media.get('uri')}" if media.get("uri") else None)),
         "artworkFile": None,
         "artworkPath": path,
-        "artworkProxyId": None,
+        "artworkProxyId": proxy_id,
     }
 
 

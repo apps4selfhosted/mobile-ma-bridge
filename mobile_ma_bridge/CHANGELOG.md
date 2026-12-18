@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.2
+
+- A radio station that plays as a plain stream address instead of from your library now shows a cover on its Live Activity and in the Remote Session. Before, the card stayed without one, while the same station from the library had a cover on another player.
+- For radio, the cover follows the song on air when the station sends a picture, as in the app. The station logo stays the fallback.
+- Pictures Music Assistant reports for a player now load through the server's image proxy, like in the app.
+
 ## 0.4.1
 
 - The heart on the Live Activity and on the status page now shows whether the track is one of your favorites, and keeps showing it. Before, Music Assistant did not update the track after a change, so the bridge sent the old state again with the next update. The bridge now follows favorite changes, looks the state up once per track, and takes the change Mobile MA reports when you tap the heart on the card (Mobile MA 5.2 or later).
