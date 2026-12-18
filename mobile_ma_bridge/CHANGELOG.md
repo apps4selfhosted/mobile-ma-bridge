@@ -2,9 +2,33 @@
 
 ## 0.4.2
 
+![Mobile MA – independent, unofficial app for Music Assistant](https://raw.githubusercontent.com/apps4selfhosted/mobile-ma-bridge/main/images/mobile-ma-banner.png)
+
+### Your Music Assistant, everywhere you are: Mobile MA
+
+This bridge is the companion of **Mobile MA**, an independent app for Music Assistant on **iPhone, iPad, Mac, Apple Watch, Apple TV and CarPlay**. You already run the server side. This is what the app adds:
+
+- **A card for every player** on the Lock Screen and in the Dynamic Island: cover, progress and buttons, even when the app is closed. Driven by this bridge (iOS 27, Mobile MA Unlimited).
+- **Every room in one list.** Group speakers, save multi-room scenes and start music everywhere with one tap.
+- **Away from home without a VPN.** Direct, encrypted WebRTC remote access, no port forwarding.
+- **CarPlay with your whole library:** albums, playlists, podcasts, audiobooks and radio, with voice search.
+- **Apple Watch and Apple TV:** skip, volume and favorites from your wrist, your library on the big screen.
+- **A real Mac app** with sidebar, keyboard shortcuts, widgets and a player in the menu bar.
+- **Endless mix:** start from any track, album, artist or playlist, and the queue keeps filling with similar music.
+- **Sign in with Home Assistant** on iPhone and iPad.
+- **Your library stays on your server.** No account, no third-party tracking. In 12 languages.
+
+**Free on the App Store. Unlimited is a one-time purchase, no subscription, and one purchase covers iPhone, iPad, Mac and Apple TV.**
+
+[![Download on the App Store](https://www.mobile-ma.app/img/appstore-badge-en.svg)](https://apps.apple.com/app/mobile-ma/id6761258120?pt=128697224&ct=HA-Bridge-update&mt=8)
+
+### What's new in the bridge
+
 - A radio station that plays as a plain stream address instead of from your library now shows a cover on its Live Activity and in the Remote Session. Before, the card stayed without one, while the same station from the library had a cover on another player.
 - For radio, the cover follows the song on air when the station sends a picture, as in the app. The station logo stays the fallback.
 - Pictures Music Assistant reports for a player now load through the server's image proxy, like in the app.
+
+Unofficial. Mobile MA is an independent app and is not affiliated with Music Assistant or the Open Home Foundation.
 
 ## 0.4.1
 
