@@ -1,0 +1,5 @@
+websockets>=13
+aiohttp>=3.10
+pillow>=10
+# Zeitzonen der Wecker: Alpine bringt keine mit, zoneinfo liest sie hieraus.
+tzdata

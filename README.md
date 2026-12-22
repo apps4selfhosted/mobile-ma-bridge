@@ -47,6 +47,42 @@ nine languages: https://www.mobile-ma.app/en/remote-session/
 
 Details: [mobile_ma_bridge/DOCS.md](mobile_ma_bridge/DOCS.md).
 
+## Beta channel
+
+The repository also offers a beta of the bridge: **Mobile MA Bridge (Beta)**.
+It is a pre-release that gets new features first and may contain bugs. It
+works with Mobile MA as before, including the version on the App Store today.
+Alarms come with Mobile MA 5.3. You choose the beta by running it in place of
+the stable bridge: keep the stable one installed, just stopped, so its
+settings stay. Only one of the two may run, both use port 8090, where
+Mobile MA looks for the bridge.
+
+Switching to the beta:
+
+1. Install **Mobile MA Bridge (Beta)** and enter the Music Assistant URL and
+   token on its Configuration tab. For alarms the token must belong to an
+   administrator or a service account.
+2. Stop **Mobile MA Bridge** and switch off its Start on boot.
+3. Start the beta and tap **Search for Bridge** in Mobile MA › Settings ›
+   Remote Session, so the app pairs with it.
+
+Switching back:
+
+1. Stop the beta and switch off its Start on boot.
+2. Start **Mobile MA Bridge** again and switch its Start on boot back on.
+3. Tap **Search for Bridge** in Mobile MA once more.
+
+The stable bridge has no alarms yet: alarms set with the beta do not go off
+while it runs. They stay in the beta and go off again when you switch back to
+it.
+
+If the beta is not listed in the store, turn on **Advanced mode** in your user
+profile, if your Home Assistant version still has it.
+
+Details, including the sidebar and the other settings:
+[mobile_ma_bridge_beta/DOCS.md](mobile_ma_bridge_beta/DOCS.md). The Docker
+Compose setup below always uses the stable bridge.
+
 ## Docker Compose
 
 ```bash

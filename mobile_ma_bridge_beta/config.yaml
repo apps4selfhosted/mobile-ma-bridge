@@ -1,0 +1,35 @@
+name: Mobile MA Bridge (Beta)
+version: "0.5.0"
+slug: mobile_ma_bridge_beta
+stage: experimental
+url: https://github.com/apps4selfhosted/mobile-ma-bridge
+description: >-
+  Unofficial. Beta of Mobile MA Bridge: a pre-release that may contain bugs.
+  Run it in place of the stable Mobile MA Bridge, never both. Companion for
+  Mobile MA, an independent iPhone, iPad, Mac and Apple TV app for Music
+  Assistant: keeps the lock-screen session current while the app is asleep.
+arch:
+  - aarch64
+  - amd64
+init: false
+startup: application
+ingress: true
+ingress_port: 8090
+panel_icon: mdi:cellphone-sound
+panel_title: Mobile MA (Beta)
+boot: auto
+ports:
+  8090/tcp: 8090
+ports_description:
+  8090/tcp: Token registration and alarms for the Mobile MA app, status page (LAN only)
+watchdog: http://[HOST]:[PORT:8090]/healthz
+options:
+  ma_url: null
+  ma_token: null
+  log_level: info
+schema:
+  ma_url: url
+  ma_token: password
+  log_level: list(debug|info|warning|error)
+  relay_apns_env: list(production|sandbox)?
+  local_player_id: str?
