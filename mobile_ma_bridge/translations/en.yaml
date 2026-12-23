@@ -7,8 +7,8 @@ configuration:
   ma_token:
     name: Music Assistant token
     description: >-
-      Long-lived access token created in the Music Assistant settings. The
-      bridge only reads players and queues.
+      Long-lived access token created in the Music Assistant settings. For
+      alarms it must belong to an administrator or a service account.
   log_level:
     name: Log level
     description: Use debug only while tracking down a problem.
@@ -23,4 +23,4 @@ configuration:
       Player id of the iPhone's own Music Assistant player. It never starts a
       session on its own lock screen. Optional.
 network:
-  8090/tcp: Token registration for the Mobile MA app and status page (LAN only)
+  8090/tcp: Token registration and alarms for the Mobile MA app, status page (LAN only)

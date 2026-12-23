@@ -44,8 +44,8 @@ working, use the stable **Mobile MA Bridge** from the same repository.
    not follow the next track change, open Mobile MA once, so it registers
    again.
 
-The stable bridge has no alarms yet: alarms you set with the beta do not go
-off while it runs. They stay in the beta and go off again when you switch back
+Each bridge keeps its own alarms: alarms you set with the beta do not go off
+while the stable bridge runs, so set them again there. They stay in the beta and go off again when you switch back
 to it; delete them in Mobile MA first if you don't want that.
 
 ---

@@ -36,8 +36,16 @@ https://www.mobile-ma.app/en/remote-session/
 ### 1. Create a token in Music Assistant
 
 Open Music Assistant, go to Settings › Users and create a long-lived access
-token. Copy it. A separate user for the bridge is a good idea. The bridge only
-reads players and queues.
+token for the user you sign in with in Mobile MA. Copy it. Favorites belong to
+each Music Assistant user: the heart on the Live Activity and on the status
+page shows and changes the favorites of the token's user. With a token of
+another user, the heart can show a different state than the app. Apart from
+favorites, the bridge only reads players and queues for the Lock Screen.
+
+For alarms the token must belong to an **administrator** or a **service
+account**: the bridge plays an alarm on behalf of the user who set it, and
+Music Assistant allows that only to these two roles. With any other token the
+bridge works as before, only alarms are not available.
 
 ### 2. Configure and start the bridge
 
@@ -103,8 +111,48 @@ add-on's data folder. There is nothing to copy by hand.
   is reachable from outside your network. Without one, title and artist still
   arrive through the push; artwork stays as it was.
 - **Port 8090 is meant for your home network.** Do not forward it to the
-  internet. It accepts push tokens from the app and has no login. Anyone in your
-  home network can open the status page and see what is playing.
+  internet. It accepts push tokens from the app. The app identifies itself
+  with a device secret, alarms only with its Music Assistant sign-in. The
+  status page and `/healthz` have no login: anyone in your home network can
+  open the status page and see what is playing. Alarm times are only shown
+  when you open the page from Home Assistant (**Open Web UI** or the sidebar).
+
+## Alarms
+
+Mobile MA can keep its alarms on the bridge, so they go off even when no
+iPhone or iPad is awake. You set them in the app; the bridge stores them and
+starts them on time.
+
+- **What happens at the alarm time:** the bridge switches the player on if it
+  is off, sets the start volume, starts the playlist, album, radio station or
+  favorite tracks, and raises the volume step by step up to the target if the
+  alarm asks for it. A group is started like any other player. If switching
+  the player on takes longer than usual (for example behind a smart plug), the
+  bridge starts the music anyway; Music Assistant switches the player on when
+  it starts playing.
+- **Changing the volume yourself, or pausing, ends the slow rise.** The music
+  keeps playing.
+- **Who sees what:** every Music Assistant user only sees and changes their own
+  alarms in the app. The status page in Home Assistant lists all alarms of the
+  bridge, read-only, with player, music, volume, the next time and the last
+  result; who set an alarm is shown when more than one user has alarms. Music
+  plays as the user who set the alarm (favorites, recently played). If the user
+  may only use some players, the alarm can only use those. Right before an
+  alarm goes off, the bridge checks again that the user still exists, is
+  enabled and may use the player; otherwise the alarm fails.
+- **Requirements:** Music Assistant 2.10 or later, and a bridge token of an
+  administrator or a service account (see step 1). The bridge checks both when
+  it connects. If one is missing, the app says so.
+- **Bridge switched off:** an alarm that was due while the bridge was off is
+  caught up if it is at most 10 minutes late. Later than that it is marked as
+  missed, or as failed if the bridge was running but could not reach Music
+  Assistant. An alarm never goes off twice, also not after a restart.
+- **Time zones and daylight saving:** each alarm keeps the time zone of the
+  device it was set on. On the night the clocks go forward, an alarm in the
+  skipped hour goes off at the first minute after it; when they go back, it
+  goes off once, at the first of the two times.
+- The status page shows how many alarms are active. Opened through Home
+  Assistant, it also shows the next one.
 
 ## Privacy
 
@@ -121,6 +169,15 @@ push token of your device together with the bridge's channel id.
 
 Your Music Assistant token never leaves the bridge.
 
+For alarms, the app sends its Music Assistant sign-in with each request. The
+bridge only passes it to your own Music Assistant server to check who is
+asking, keeps the result for five minutes in memory (a rejected sign-in for
+30 seconds) and never stores or logs it. The alarms themselves (time, days, time zone, player, what to play, volume,
+your Music Assistant user id and name, and the result of the last alarm) are
+stored in `/data/alarms.json` on the bridge and go nowhere else. Of the device
+secret, the bridge only stores a fingerprint (a SHA-256 hash) in
+`/data/state.json`.
+
 ## Troubleshooting
 
 | Log line | Meaning |
@@ -131,7 +188,13 @@ Your Music Assistant token never leaves the bridge.
 | `Karte start … → 202, Geräte 1` | The Live Activity was opened. `Geräte 0` means no device is registered for it. `Karte update` and `Karte end` follow; `player=` says which card. |
 | `push update … → 202` | A push was handed to the relay. |
 | `Relay kennt den Kanal nicht mehr` | The relay dropped the channel; open Mobile MA once so it registers again. |
+| `Brückennutzer: Rolle …` | The role of the bridge's Music Assistant user. Alarms need `admin` or `service`. |
+| `Wecker … → ok` | An alarm went off. `failed` says why in brackets, `missed` means the bridge was off. |
+| `Merker nicht gespeichert` | `/data/alarms.json` could not be written. The alarm still goes off, but after a restart within 10 minutes it could go off a second time. |
+| `Wecker gerade nicht lesbar` | `/data/alarms.json` exists but could not be read. The bridge leaves it untouched, starts no alarms and tries again every few seconds. |
+| `Anmeldung abgelehnt` | A second device sent a different device secret without a valid Music Assistant sign-in of a user who may control players. |
 
 The page behind **Open Web UI** (also at `http://<Home Assistant IP>:8090/`)
-shows whether the bridge is connected and how many sessions it serves;
-`/healthz` returns the same as JSON.
+shows whether the bridge is connected and how many sessions it serves.
+`/healthz` returns the version, the server id, whether the bridge is connected
+and whether alarms are available, as JSON.

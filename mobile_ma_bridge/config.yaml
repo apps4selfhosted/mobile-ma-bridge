@@ -1,5 +1,5 @@
 name: Mobile MA Bridge
-version: "0.4.2"
+version: "0.5.0"
 slug: mobile_ma_bridge
 url: https://github.com/apps4selfhosted/mobile-ma-bridge
 description: >-
@@ -19,7 +19,7 @@ boot: auto
 ports:
   8090/tcp: 8090
 ports_description:
-  8090/tcp: Token registration for the Mobile MA app and status page (LAN only)
+  8090/tcp: Token registration and alarms for the Mobile MA app, status page (LAN only)
 watchdog: http://[HOST]:[PORT:8090]/healthz
 options:
   ma_url: null

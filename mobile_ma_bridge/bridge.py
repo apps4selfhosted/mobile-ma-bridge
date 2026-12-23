@@ -28,9 +28,12 @@ Abhängigkeiten: websockets, aiohttp (siehe requirements.txt).
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 import json
 import logging
 import os
+import re
 import secrets
 import sys
 import time
@@ -44,14 +47,17 @@ import websockets
 from aiohttp import web
 
 import activity
+import alarms
 import panel
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.4.2"
+BRIDGE_VERSION = "0.5.0"
 # Über die Seitenleiste von Home Assistant kommt jede Anfrage von dieser festen
 # Adresse im internen Netz, und Home Assistant hat die Anmeldung geprüft. Port
-# 8090 im Heimnetz hat keine Anmeldung — dort gibt es keine Tasten.
+# 8090 im Heimnetz hat keine eigene Anmeldung — dort gibt es keine Tasten.
+# Wecker verlangen dort das MA-Token der App (#361), Anmeldungen der App
+# tragen ein Gerätegeheimnis (#1214).
 INGRESS = "172.30.32.2"
 DEFAULT_RELAY_URL = "https://push.hanold.online"
 
@@ -90,6 +96,7 @@ RELAY_APNS_ENV = setting("RELAY_APNS_ENV")  # "" = Standard des Relays
 LOCAL_PLAYER_ID = setting("LOCAL_PLAYER_ID")
 BRIDGE_LISTEN = setting("BRIDGE_LISTEN", "0.0.0.0:8090")
 STATE_PATH = Path(setting("STATE_PATH", "/data/state.json"))
+ALARMS_PATH = Path(setting("ALARMS_PATH", str(STATE_PATH.with_name("alarms.json"))))
 LOG_LEVEL = setting("LOG_LEVEL", "INFO").upper()
 PAUSE_GRACE = 15 * 60
 ELAPSED_TOLERANCE = 30.0  # Zeitticks erst ab so vielen Sekunden Abweichung pushen
@@ -100,6 +107,20 @@ ELAPSED_TOLERANCE = 30.0  # Zeitticks erst ab so vielen Sekunden Abweichung push
 # zehn Sekunden.
 SETTLE_SECONDS = float(setting("SETTLE_SECONDS", "1.5"))
 POSITION_MIN_INTERVAL = float(setting("POSITION_MIN_INTERVAL", "10"))
+
+
+# #1214: Anmeldungen ohne Gerätegeheimnis annehmen (App-Versionen, die keins
+# schicken). Bewusst keine Add-on-Option; zum späteren Umschalten genügt die
+# Konstante, für Tests liest sie die Umgebungsvariable.
+REQUIRE_DEVICE_SECRET = os.environ.get("REQUIRE_DEVICE_SECRET", "").strip().lower() in ("1", "true", "yes", "on")
+DEVICE_SECRET_PATTERN = re.compile(r"^[0-9a-fA-F]{64}$")
+# Wie lange eine Prüfung des MA-Tokens der App gilt (nur im Speicher, je Hash);
+# ein abgelehntes Token kürzer, damit nicht jede Anfrage MA erneut fragt.
+TOKEN_CACHE_SECONDS = 5 * 60
+TOKEN_REJECT_SECONDS = 30
+TOKEN_CACHE_MAX = 64
+
+MAUnreachable = alarms.MAUnreachable
 
 
 # Sekunden zwischen 1970-01-01 und 2001-01-01 (UTC), Apples Bezugsdatum.
@@ -131,7 +152,7 @@ def unix_time(stamp) -> float | None:
 
 def is_group(p: dict) -> bool:
     t = (p.get("type") or "").lower()
-    return t in ("group", "sync_group") or bool(p.get("group_childs"))
+    return t in ("group", "sync_group") or bool(alarms.member_ids(p))
 
 
 def device_kind(p: dict) -> str:
@@ -245,7 +266,7 @@ def attributes_for(session_id: str, player: dict, queue: dict | None, players: d
     else:
         artwork_key = f"uri:{media.get('uri')}" if media.get("uri") else None
     # Geräte: Mitglieder einer Gruppe, sonst der Player selbst.
-    members = [players[c] for c in (player.get("group_childs") or []) if c in players and is_visible(players[c])]
+    members = [players[c] for c in alarms.member_ids(player) if c in players and is_visible(players[c])]
     devices = [projection(m) for m in members] or [projection(player)]
     elapsed = (queue or {}).get("elapsed_time")
     anchored = (queue or {}).get("elapsed_time_last_updated")
@@ -275,7 +296,7 @@ def external_attributes(session_id: str, player: dict, players: dict) -> dict | 
     proxy_id, path, _ = current_media_image(player)
     duration = media.get("duration")
     elapsed = media.get("elapsed_time")
-    members = [players[c] for c in (player.get("group_childs") or []) if c in players and is_visible(players[c])]
+    members = [players[c] for c in alarms.member_ids(player) if c in players and is_visible(players[c])]
     return {
         "id": session_id,
         "playerId": player["player_id"],
@@ -350,6 +371,18 @@ class Bridge:
         self.queues: dict[str, dict] = {}
         self.server_id: str | None = None
         self.server_version: str | None = None
+        # Zustand aus MA geladen (`load_state_from_ma` fertig) und Rolle des
+        # Brückennutzers laut `auth/me` (None = unbekannt, #361).
+        self.loaded = False
+        self.bridge_role: str | None = None
+        self.ma_url = MA_URL
+        # #1214: SHA-256 des Gerätegeheimnisses, das zuerst kam (TOFU). Nie das
+        # Geheimnis selbst. "" = noch kein Gerät mit Geheimnis.
+        self.owner = ""
+        self.owner_lock = asyncio.Lock()
+        # Geprüfte MA-Token der App: SHA-256 → (Zeitpunkt, Nutzer oder None =
+        # abgelehnt). Nur im Speicher.
+        self.token_cache: dict[str, tuple[float, dict | None]] = {}
         # session_id -> {"player_id": str}; Sitzungen, deren Update-Token beim Relay liegt.
         self.sessions: dict[str, dict] = {}
         # Push-to-Start-Token der App ("" = keines). Eine Brücke bedient ein Gerät
@@ -382,6 +415,7 @@ class Bridge:
         self.activity = activity.LiveActivity(self, attributes_for, is_visible, MA_URL, MA_TOKEN)
         self.load_state()
         self.ensure_channel()
+        self.alarms = alarms.Alarms(self, ALARMS_PATH)
 
     # -- Persistenz (Sitzung ↔ Player, damit ein Neustart der Brücke nichts vergisst)
     def load_state(self) -> None:
@@ -391,6 +425,8 @@ class Bridge:
             self.start_token = str(data.get("start_token") or "")
             self.stored_channel = data.get("channel") or {}
             self.activity.load(data.get("activity") or {})
+            owner = data.get("owner")
+            self.owner = owner if isinstance(owner, str) and len(owner) == 64 else ""
         except Exception:
             self.stored_channel = {}
 
@@ -416,7 +452,8 @@ class Bridge:
             STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
             tmp = STATE_PATH.with_suffix(".tmp")
             tmp.write_text(json.dumps({"sessions": self.sessions, "start_token": self.start_token,
-                                       "channel": self.stored_channel, "activity": self.activity.dump()}))
+                                       "channel": self.stored_channel, "activity": self.activity.dump(),
+                                       "owner": self.owner}))
             os.chmod(tmp, 0o600)  # enthält das Kanal-Secret und Push-Token
             os.replace(tmp, STATE_PATH)
             return True
@@ -600,7 +637,8 @@ class Bridge:
                     self.server_id = info.get("server_id")
                     self.server_version = info.get("server_version")
                     log.info("MA verbunden version=%s server=%s", info.get("server_version"), self.server_id)
-                    await self.command(ws, "auth", {"token": MA_TOKEN})
+                    login = await self.command(ws, "auth", {"token": MA_TOKEN})
+                    self.bridge_role = await self.own_role(ws, login)
                     self.ws = ws
                     await self.load_state_from_ma(ws)
                     delay = 1
@@ -609,12 +647,27 @@ class Bridge:
             except Exception as e:
                 log.warning("MA-Verbindung: %s — neuer Versuch in %ss", e, delay)
             self.ws = None
+            self.loaded = False
             for answer, _ in self.waiting.values():
                 if not answer.done():
                     answer.set_exception(ConnectionError("Verbindung getrennt"))
             self.waiting.clear()
             await asyncio.sleep(delay)
             delay = min(30, delay * 2)
+
+    async def own_role(self, ws, login) -> str | None:
+        """Rolle des Brückennutzers (#361): Wecker spielen im Namen des Nutzers,
+        der sie gestellt hat, und das darf MA nur Admins und Dienstkonten
+        (`users.impersonate`). Kennt der Server `auth/me` nicht, gilt die
+        Antwort der Anmeldung; ohne beides ist die Rolle unbekannt."""
+        try:
+            me = await self.command(ws, "auth/me")
+        except Exception as e:
+            log.info("auth/me: %s", e)
+            me = (login or {}).get("user") if isinstance(login, dict) else None
+        role = me.get("role") if isinstance(me, dict) else None
+        log.info("Brückennutzer: Rolle %s", role or "unbekannt")
+        return str(role) if role else None
 
     async def call(self, command: str, args: dict | None = None) -> dict | None:
         """Befehl bei laufender Verbindung. Die Antwort liefert `handle` — selbst
@@ -676,6 +729,7 @@ class Bridge:
                 except Exception as e:
                     log.debug("queue %s: %s", p["player_id"], e)
         log.info("Zustand: %d Player, %d Queues", len(self.players), len(self.queues))
+        self.loaded = True
         # #1204: Nach dem (Wieder-)Verbinden gilt der Stand des Servers neu.
         self.favorites.clear()
         self.favorite_missed.clear()
@@ -830,8 +884,20 @@ class Bridge:
         if kind not in ("update", "start", "off", "favorite", *cards) or not token:
             return web.json_response({"error": "kind (update|start|off|favorite|activity_*) und token nötig"}, status=400)
         if kind == "favorite":
-            return self.report_favorite(token, body)
+            return await self.report_favorite(token, body, request)
+        if self.unchanged(kind, token, body):
+            # Dieselbe Anmeldung wie zuletzt: antworten, ohne zu prüfen und
+            # ohne den Besitzer zu setzen (#1214).
+            return web.json_response({"ok": True, "unchanged": True})
+        # Die Prüfung läuft außerhalb der Sperre: Sie kann MA fragen (bis zu
+        # acht Sekunden), und ein fremdes Gerät soll damit nicht alle anderen
+        # Anmeldungen aufhalten.
+        if denied := await self.authorize(request, body):
+            return denied
         async with self.session_lock:
+            if self.unchanged(kind, token, body):
+                # Inzwischen von einer gleichen Anmeldung erledigt.
+                return web.json_response({"ok": True, "unchanged": True})
             if kind == "off":
                 extra = body.get("tokens")
                 mine = {str(t).lower() for t in (extra if isinstance(extra, list) else []) if t} | {token}
@@ -840,7 +906,111 @@ class Bridge:
                 return await self.register_activity(kind, token, body)
             return await self.register_session(kind, token, body)
 
-    def report_favorite(self, token: str, body: dict) -> web.Response:
+    def unchanged(self, kind: str, token: str, body: dict) -> bool:
+        """Der Schnellweg „unchanged“ von `register_session`: gleiches Token, gleicher Player."""
+        if kind == "update":
+            bekannt = self.sessions.get(body.get("session_id") or "") or {}
+            return bool(body.get("player_id")) and bekannt.get("player_id") == body.get("player_id") \
+                and bekannt.get("token") == token
+        return kind == "start" and self.start_token == token
+
+    # -- Absicherung (#1214)
+    @staticmethod
+    def bearer(request: web.Request) -> str:
+        """Das MA-Token aus `Authorization: Bearer …` ("" ohne)."""
+        header = request.headers.get("Authorization", "")
+        return header[7:].strip() if header[:7].lower() == "bearer " else ""
+
+    async def ma_user(self, token: str) -> dict | None:
+        """Prüft ein MA-Token der App beim eigenen Server (`auth/me`) und gibt
+        dessen Nutzer zurück, None bei ungültigem Token. Ergebnis je Hash fünf
+        Minuten im Speicher; das Token selbst wird weder gespeichert noch
+        protokolliert. Wirft MAUnreachable, wenn der Server nicht antwortet."""
+        if not token:
+            return None
+        key, now = hashlib.sha256(token.encode()).hexdigest(), time.monotonic()
+        hit = self.token_cache.get(key)
+        if hit and now - hit[0] < self.cache_seconds(hit[1]):
+            return hit[1]
+        try:
+            async with self.http.post(f"{self.ma_url}/api", json={"message_id": "auth", "command": "auth/me", "args": {}},
+                                      headers={"Authorization": f"Bearer {token}"},
+                                      timeout=aiohttp.ClientTimeout(total=8)) as r:
+                if r.status >= 500:
+                    raise MAUnreachable(f"HTTP {r.status}")
+                user = await r.json(content_type=None) if r.status == 200 else None
+        except MAUnreachable:
+            raise
+        except (aiohttp.ClientError, asyncio.TimeoutError, OSError) as e:
+            raise MAUnreachable(type(e).__name__) from e
+        except ValueError:
+            user = None   # kein JSON
+        if not isinstance(user, dict) or not user.get("user_id"):
+            user = None
+        self.token_cache = {k: v for k, v in self.token_cache.items() if now - v[0] < self.cache_seconds(v[1])}
+        while len(self.token_cache) >= TOKEN_CACHE_MAX:
+            self.token_cache.pop(next(iter(self.token_cache)))
+        self.token_cache[key] = (now, user)
+        return user
+
+    @staticmethod
+    def cache_seconds(user: dict | None) -> float:
+        return TOKEN_CACHE_SECONDS if user is not None else TOKEN_REJECT_SECONDS
+
+    async def authorize(self, request: web.Request, body: dict) -> web.Response | None:
+        """#1214: Darf dieses Gerät die Brücke bedienen? None = ja, sonst die
+        Antwort für die App. Ohne Gerätegeheimnis wie bis 0.4.2 (App-Versionen
+        ohne Geheimnis). Das erste Geheimnis wird Besitzer; ein anderes braucht
+        ein gültiges MA-Token und löst dann den Besitzer ab."""
+        secret = body.get("device_secret")
+        if secret is not None and (not isinstance(secret, str) or not DEVICE_SECRET_PATTERN.match(secret)):
+            return web.json_response({"error": "device_secret: 64 hex characters"}, status=400)
+        kind = body.get("kind")
+        if secret is None:
+            # Ohne Sperre: App-Versionen ohne Geheimnis warten auf nichts.
+            if not REQUIRE_DEVICE_SECRET:
+                return None
+            return await self.check_token_fallback(request, None, kind)
+        digest = hashlib.sha256(secret.lower().encode()).hexdigest()
+        async with self.owner_lock:
+            if not self.owner:
+                self.owner = digest
+                self.save_state()
+                log.info("Gerätegeheimnis: erstes Gerät übernommen")
+                return None
+            if hmac.compare_digest(digest, self.owner):
+                return None
+        # MA fragen ohne Sperre; den Besitzer setzt `check_token_fallback` kurz unter ihr.
+        return await self.check_token_fallback(request, digest, kind)
+
+    async def check_token_fallback(self, request: web.Request, digest: str | None,
+                                   kind: str | None = None) -> web.Response | None:
+        """Fremdes oder fehlendes Geheimnis: nur mit gültigem MA-Token eines
+        Nutzers, der Warteschlangen steuern darf (wie bei den Weckern; ein
+        Party-Gast nicht). Mit Geheimnis wird dessen Gerät neuer Besitzer."""
+        try:
+            user = await self.ma_user(self.bearer(request))
+            allowed = user is not None and await self.alarms.may_control(user)
+        except MAUnreachable as e:
+            if kind == "off":
+                # Abgemeldet werden ohnehin nur Token, die die Brücke kennt.
+                # Sonst pusht sie weiter an ein Gerät, das die Fernsitzung
+                # ausgeschaltet hat.
+                log.info("Gerätegeheimnis: MA nicht erreichbar (%s) — Abmelden trotzdem angenommen", e)
+                return None
+            log.info("Gerätegeheimnis: MA-Token nicht prüfbar, MA nicht erreichbar (%s)", e)
+            return web.json_response({"error": "ma_unreachable"}, status=503)
+        if not allowed:
+            log.info("Anmeldung abgelehnt: kein passendes Gerätegeheimnis und keine gültige MA-Anmeldung mit Steuerrecht")
+            return web.json_response({"error": "device not authorized", "need": "auth"}, status=403)
+        if digest:
+            async with self.owner_lock:
+                self.owner = digest
+                self.save_state()
+            log.info("Gerätegeheimnis: neues Gerät übernimmt (MA-Anmeldung geprüft)")
+        return None
+
+    async def report_favorite(self, token: str, body: dict, request: web.Request) -> web.Response:
         """#1204: Die App hat den Favoriten gesetzt (Herz der Karte). Nur von
         einem Gerät, dessen Token die Brücke kennt."""
         known = {t.lower() for t in (self.start_token, self.activity.start_token, *self.activity.cards.keys(),
@@ -849,6 +1019,8 @@ class Bridge:
         offered = {str(t).lower() for t in (extra if isinstance(extra, list) else []) if t} | {token}
         if not offered & known:
             return web.json_response({"error": "Token unbekannt"}, status=403)
+        if denied := await self.authorize(request, body):
+            return denied
         uri, favorite = body.get("uri"), body.get("favorite")
         if not isinstance(uri, str) or not uri or not isinstance(favorite, bool):
             return web.json_response({"error": "uri und favorite nötig"}, status=400)
@@ -876,12 +1048,10 @@ class Bridge:
             sid, pid = body.get("session_id"), body.get("player_id")
             if not sid or not pid:
                 return web.json_response({"error": "session_id und player_id nötig"}, status=400)
-            bekannt = self.sessions.get(sid) or {}
-            if bekannt.get("player_id") == pid and bekannt.get("token") == token:
-                # Dieselbe Anmeldung nach jedem Wecken (die Erweiterung startet je
-                # Push neu). Kein erneuter Push, sonst weckt er die Erweiterung, die
-                # sich neu meldet, worauf wieder ein Push folgt — jede Minute (28.09.).
-                return web.json_response({"ok": True, "unchanged": True})
+            # Dieselbe Anmeldung nach jedem Wecken (die Erweiterung startet je
+            # Push neu) beantwortet schon `unchanged`: Kein erneuter Push, sonst
+            # weckt er die Erweiterung, die sich neu meldet, worauf wieder ein
+            # Push folgt — jede Minute (28.09.).
             try:
                 status = await self.register_token("nowplaying", token)
             except Exception as e:
@@ -898,9 +1068,8 @@ class Bridge:
             # sichtbar ändert (28.11.2026: jede Anmeldung kostete einen Push).
             log.info("Sitzung %s folgt Player %s", sid, pid)
         else:
-            if self.start_token == token:
-                # Die App meldet ihr Push-to-Start-Token bei jedem Start erneut.
-                return web.json_response({"ok": True, "unchanged": True})
+            # Die App meldet ihr Push-to-Start-Token bei jedem Start erneut;
+            # dasselbe Token beantwortet schon `unchanged`.
             try:
                 status = await self.register_token("nowplaying_start", token)
             except Exception as e:
@@ -950,12 +1119,12 @@ class Bridge:
         return web.json_response({"ok": True})
 
     async def handle_health(self, request: web.Request) -> web.Response:
-        # Ohne Token: der Endpunkt ist im Heimnetz offen.
+        # Ohne Anmeldung, der Endpunkt ist im Heimnetz offen. Deshalb seit 0.5.0
+        # nur noch, was die App zum Finden braucht (#1214): keine Sitzungen,
+        # Player oder Karten. Docker und der Watchdog brauchen nur den Status 200.
         return web.json_response({"ok": True, "version": BRIDGE_VERSION, "server": self.server_id,
-                                  "connected": self.ws is not None, "players": len(self.players),
-                                  "sessions": {sid: info.get("player_id") for sid, info in self.sessions.items()},
-                                  "startTokens": 1 if self.start_token else 0,
-                                  "card": {"paired": bool(self.activity.start_token), "running": len(self.activity.cards)}})
+                                  "connected": self.ws is not None, "features": ["device_secret", "alarms"],
+                                  "alarms": self.alarms.readiness()})
 
     # -- Seite (Home-Assistant-Seitenleiste per Ingress, Docker unter /)
     async def now_playing(self) -> list[dict]:
@@ -982,7 +1151,7 @@ class Bridge:
                 return None
             # Gruppe samt Mitgliedern nennen, ohne den Namen zu wiederholen.
             names = [player.get("name") or player["player_id"]]
-            names += [n for c in (player.get("group_childs") or []) if (n := (self.players.get(c) or {}).get("name"))]
+            names += [n for c in alarms.member_ids(player) if (n := (self.players.get(c) or {}).get("name"))]
             try:
                 thumb = await asyncio.wait_for(self.activity.thumb(attrs), 3)
             except Exception:
@@ -1042,10 +1211,23 @@ class Bridge:
             return web.json_response({"error": "Music Assistant hat den Befehl nicht ausgeführt"}, status=502)
         return web.json_response({"ok": True})
 
+    def player_label(self, alarm: dict) -> str | None:
+        """Der Name, den MA heute für den Player des Weckers meldet."""
+        try:
+            pid = self.alarms.resolve_player(str(alarm.get("player_id") or ""))
+            return (self.players.get(pid) or {}).get("name") if pid else None
+        except Exception:
+            return None
+
     async def panel_status(self, request: web.Request) -> dict:
-        return {"controls": request.remote == INGRESS, "version": BRIDGE_VERSION, "connected": self.ws is not None,
+        controls, now = request.remote == INGRESS, time.time()
+        return {"controls": controls, "version": BRIDGE_VERSION, "connected": self.ws is not None,
                   "server_version": self.server_version, "players": len(self.players),
                   "sessions": len(self.sessions), "start": bool(self.start_token),
+                  "alarms": self.alarms.summary(now),
+                  # Weckzeiten nur über Home Assistant, nie am offenen Port (#361).
+                  "alarm_list": [self.alarms.shown(a, now) | {"player_shown": self.player_label(a)}
+                                 for a in self.alarms.alarms] if controls else None,
                   "now": await self.now_playing() if self.ws is not None else []}
 
     async def handle_live(self, request: web.Request) -> web.Response:
@@ -1080,6 +1262,7 @@ async def main() -> None:
     app.router.add_get("/", bridge.handle_panel)
     app.router.add_get("/live", bridge.handle_live)
     app.router.add_post("/control", bridge.handle_control)
+    bridge.alarms.add_routes(app)
     app.router.add_get("/{name}", bridge.handle_asset)
     host, port = BRIDGE_LISTEN.rsplit(":", 1)
     # Kein Zugriffsprotokoll: Der Healthcheck fragt alle 30 Sekunden und füllte
@@ -1092,10 +1275,12 @@ async def main() -> None:
     log.info("Unofficial: Mobile MA, an independent app for Music Assistant on iPhone, iPad, Mac and Apple TV: %s",
              panel.APP_STORE.format(ct="HA-Bridge-log"))
     cards = asyncio.create_task(bridge.activity.run())  # Referenz halten
+    clock = asyncio.create_task(bridge.alarms.run())     # Wecker (#361)
     try:
         await bridge.ma_loop()
     finally:
         cards.cancel()
+        clock.cancel()
 
 
 if __name__ == "__main__":

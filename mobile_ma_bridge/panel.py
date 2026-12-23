@@ -12,9 +12,13 @@ Sprache: Deutsch, wenn der Browser Deutsch zuerst nennt, sonst Englisch.
 from __future__ import annotations
 
 import html
+import logging
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 WWW = Path(__file__).with_name("www")
+log = logging.getLogger("bridge.panel")
 
 # Store-Link mit Kampagnen-Kennung für App Store Connect (ASC Analytics).
 APP_STORE = "https://apps.apple.com/app/mobile-ma/id6761258120?pt=128697224&ct={ct}&mt=8"
@@ -57,6 +61,34 @@ TEXT = {
         "players": "Players",
         "sessions": "Lock-screen sessions",
         "start": "App registered",
+        "alarms": "Alarms",
+        "alarms_active": "{n} active",
+        "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
+        "weekday_names": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        "once": "Once",
+        "daily": "Daily",
+        "weekdays": "Weekdays",
+        "weekends": "Weekends",
+        "alarm_off": "Off",
+        "alarm_next": "Next time: {when}",
+        "alarm_by": "Set by {name}",
+        "alarm_last": "Last alarm: {when}",
+        "alarm_volume": "Volume {target} %",
+        "source_named": "{kind} “{name}”",
+        "alarm_ramp": "Volume {start} → {target} % over {minutes} min",
+        "kinds": {"playlist": "Playlist", "radio": "Radio", "album": "Album",
+                  "favorite_tracks": "Favorite tracks, shuffled"},
+        "results": {"ok": "The music started.", "skipped": "Skipped.", "missed": "Missed – the bridge was not running.",
+                    "cancelled": "Cancelled.",
+                    "player not found": "Failed: the player was not found.",
+                    "user not found or disabled": "Failed: the Music Assistant user no longer exists or is disabled.",
+                    "user not allowed": "Failed: the Music Assistant user may no longer control players.",
+                    "player not allowed": "Failed: the Music Assistant user may no longer use this player.",
+                    "server_too_old": "Failed: Music Assistant is older than 2.10.",
+                    "no_impersonation": "Failed: the bridge needs a token of an admin or service account.",
+                    "not_connected": "Failed: the bridge was not connected to Music Assistant.",
+                    "did not start playing": "Failed: the player did not start playing.",
+                    "other": "Failed: {detail}"},
         "yes": "yes",
         "no": "not yet",
         "setup": "Pair the app: in Mobile MA open Settings › Remote Session, switch it on and tap Search for Bridge.",
@@ -92,6 +124,34 @@ TEXT = {
         "players": "Player",
         "sessions": "Sitzungen auf dem Sperrbildschirm",
         "start": "App angemeldet",
+        "alarms": "Wecker",
+        "alarms_active": "{n} aktiv",
+        "months": None,
+        "weekday_names": ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
+        "once": "Einmalig",
+        "daily": "Täglich",
+        "weekdays": "Wochentags",
+        "weekends": "Wochenende",
+        "alarm_off": "Aus",
+        "alarm_next": "Nächstes Mal: {when}",
+        "alarm_by": "Gestellt von {name}",
+        "alarm_last": "Letzter Wecker: {when}",
+        "alarm_volume": "Lautstärke {target} %",
+        "source_named": "{kind} „{name}“",
+        "alarm_ramp": "Lautstärke {start} → {target} % in {minutes} Min.",
+        "kinds": {"playlist": "Playlist", "radio": "Radio", "album": "Album",
+                  "favorite_tracks": "Lieblingslieder gemischt"},
+        "results": {"ok": "Die Musik hat begonnen.", "skipped": "Übersprungen.",
+                    "missed": "Verpasst – die Brücke lief nicht.", "cancelled": "Abgebrochen.",
+                    "player not found": "Fehlgeschlagen: Der Player wurde nicht gefunden.",
+                    "user not found or disabled": "Fehlgeschlagen: Der Music-Assistant-Benutzer existiert nicht mehr oder ist deaktiviert.",
+                    "user not allowed": "Fehlgeschlagen: Der Music-Assistant-Benutzer darf keine Player mehr steuern.",
+                    "player not allowed": "Fehlgeschlagen: Der Music-Assistant-Benutzer darf diesen Player nicht mehr verwenden.",
+                    "server_too_old": "Fehlgeschlagen: Music Assistant ist älter als 2.10.",
+                    "no_impersonation": "Fehlgeschlagen: Die Brücke braucht ein Token eines Admins oder Dienstkontos.",
+                    "not_connected": "Fehlgeschlagen: Die Brücke war nicht mit Music Assistant verbunden.",
+                    "did not start playing": "Fehlgeschlagen: Der Player hat nicht angefangen zu spielen.",
+                    "other": "Fehlgeschlagen: {detail}"},
         "yes": "ja",
         "no": "noch nicht",
         "setup": "App koppeln: in Mobile MA Einstellungen › Fernsitzung öffnen, einschalten und „Brücke suchen“ tippen.",
@@ -156,6 +216,24 @@ dd { margin:0; }
 .keys .unfavorite { color:var(--teal); }
 #failed { color:var(--bad); font-size:14px; margin:10px 0 0; }
 footer { color:var(--muted); font-size:12px; margin-top:14px; }
+.alarms { list-style:none; margin:0; padding:0; }
+.alarms li { display:flex; gap:18px; align-items:flex-start; padding:12px 0; border-top:1px solid var(--line); }
+.alarms li:first-child { border-top:0; padding-top:0; }
+.alarms li:last-child { padding-bottom:0; }
+.alarms .clock { flex:none; width:92px; }
+.alarms .clock strong { display:block; font-size:24px; font-weight:600; letter-spacing:-0.3px; line-height:1.15;
+                        font-variant-numeric: tabular-nums; }
+.alarms .clock span { color:var(--muted); font-size:13px; }
+.alarms .what { min-width:0; flex:1; }
+.alarms p { margin:0; overflow-wrap:anywhere; }
+.alarms .title { font-weight:600; }
+.alarms .meta { color:var(--muted); font-size:14px; }
+.alarms .next { color:var(--teal); font-size:14px; }
+.alarms .last { font-size:13px; color:var(--muted); }
+.alarms .last.bad { color:var(--bad); }
+.alarms .off { opacity:.55; }
+.alarms .badge { display:inline-block; border:1px solid var(--line); border-radius:999px; padding:0 8px; font-size:12px;
+                 color:var(--muted); margin-left:6px; vertical-align:2px; }
 @media (max-width: 640px) { .now { flex-wrap:wrap; } .now .keys { width:100%; justify-content:center; } .hero { grid-template-columns: 1fr; } .qr { display:none; } }
 """
 
@@ -241,15 +319,188 @@ def facts(t: dict, status: dict) -> str:
       <dt>{e(t["ma"])}</dt><dd>{ma}</dd>
       <dt>{e(t["players"])}</dt><dd>{int(status.get("players") or 0)}</dd>
       <dt>{e(t["sessions"])}</dt><dd>{int(status.get("sessions") or 0)}</dd>
-      <dt>{e(t["start"])}</dt><dd>{e(start)}</dd>
+      <dt>{e(t["start"])}</dt><dd>{e(start)}</dd>{alarm_line(t, status)}
     </dl>
     {hint}"""
+
+
+def alarm_line(t: dict, status: dict) -> str:
+    """Zeile „Wecker“ (#361), nur wenn es Wecker gibt: nur die Anzahl. Die
+    Termine stehen in der Liste darüber, und die gibt es nur über Home
+    Assistant (`alarm_list`)."""
+    info = status.get("alarms")
+    if not info:
+        return ""
+    text = t["alarms_active"].format(n=int(info.get("active") or 0))
+    return f'\n      <dt>{html.escape(t["alarms"])}</dt><dd>{html.escape(text)}</dd>'
+
+
+def _moment(t: dict, ts: float, tz_name: str | None, with_weekday: bool = True) -> str:
+    """„Mo 22.12. 06:30“ bzw. „Mon, Dec 22, 06:30“ in der Zeitzone des Weckers."""
+    try:
+        tz = ZoneInfo(tz_name or "UTC")
+    except Exception:
+        tz = ZoneInfo("UTC")
+    at = datetime.fromtimestamp(float(ts), tz)
+    day = t["weekday_names"][at.weekday()]
+    if not t["months"]:
+        return (f"{day} " if with_weekday else "") + f"{at.day}.{at.month}. {at:%H:%M}"
+    return (f"{day}, " if with_weekday else "") + f"{t['months'][at.month - 1]} {at.day}, {at:%H:%M}"
+
+
+def _occurrence(t: dict, result: dict, tz_name: str | None) -> str:
+    """Der Termin des letzten Ergebnisses. `occurrence` ist der lokale Termin
+    (2026-12-19T07:30), `at` nur der Zeitpunkt des Aufschreibens — bei
+    „verpasst“ erst beim nächsten Start der Brücke."""
+    key = result.get("occurrence")
+    try:
+        day, clock = str(key).split("T")
+        moment = datetime.fromisoformat(f"{day}T{clock}")
+        name = t["weekday_names"][moment.weekday()]
+        if not t["months"]:
+            return f"{name} {moment.day}.{moment.month}. {moment:%H:%M}"
+        return f"{name}, {t['months'][moment.month - 1]} {moment.day}, {moment:%H:%M}"
+    except Exception:
+        pass
+    try:
+        return _moment(t, result["at"], tz_name) if result.get("at") else ""
+    except Exception:
+        return ""
+
+
+def _days(t: dict, alarm: dict) -> str:
+    """„Einmalig“, „Täglich“, „Wochentags“, „Wochenende“ oder die Tage (Montag zuerst)."""
+    raw = alarm.get("weekdays")
+    days = sorted({d for d in raw if isinstance(d, int) and not isinstance(d, bool) and 1 <= d <= 7}) \
+        if isinstance(raw, list) else []
+    if not days:
+        return t["once"]
+    if days == [1, 2, 3, 4, 5, 6, 7]:
+        return t["daily"]
+    if days == [1, 2, 3, 4, 5]:
+        return t["weekdays"]
+    if days == [6, 7]:
+        return t["weekends"]
+    return ", ".join(t["weekday_names"][d - 1] for d in days)
+
+
+def _source(t: dict, alarm: dict) -> str:
+    """„Playlist „Morgen““ bzw. „Lieblingslieder gemischt“."""
+    source = alarm.get("source") if isinstance(alarm.get("source"), dict) else {}
+    kind = t["kinds"].get(source.get("kind"), "") if isinstance(source.get("kind"), str) else ""
+    name = str(source.get("name") or "").strip()
+    if source.get("kind") == "favorite_tracks" or not name:
+        return kind
+    return t["source_named"].format(kind=kind, name=name)
+
+
+def _volume(t: dict, alarm: dict) -> str:
+    volume = alarm.get("volume")
+    if not isinstance(volume, dict):
+        return ""
+    start, target, seconds = volume.get("start"), volume.get("target"), volume.get("ramp_seconds") or 0
+    if not isinstance(start, int):
+        return ""
+    # Wie `perform()`: angehoben wird nur mit Dauer und anderem Ziel, sonst
+    # bleibt es bei der Startlautstärke (App: „The alarm plays at the start volume.“).
+    if isinstance(target, int) and isinstance(seconds, int) and seconds > 0 and start != target:
+        minutes = max(1, round(seconds / 60))
+        return t["alarm_ramp"].format(start=start, target=target, minutes=minutes)
+    return t["alarm_volume"].format(target=start)
+
+
+def _result(t: dict, result: dict) -> tuple[str, bool]:
+    """Satz zum letzten Termin und ob er schiefging. Dieselben Sätze wie in der App."""
+    texts = t["results"]
+    status = result.get("status")
+    if status in ("ok", "skipped", "missed"):
+        return texts[status], status != "ok" and status != "skipped"
+    detail = str(result.get("detail") or "").replace("; marker not saved", "")
+    if detail == "bridge was not running":
+        return texts["missed"], True
+    if detail == "cancelled":
+        return texts["cancelled"], True
+    if detail.startswith("did not start playing"):
+        return texts["did not start playing"], True
+    if detail in texts:
+        return texts[detail], True
+    return texts["other"].format(detail=detail or status or "?"), True
+
+
+def _order(alarm: dict) -> tuple:
+    """Aktive nach nächstem Termin, danach die ausgeschalteten nach Uhrzeit,
+    unlesbare Einträge ganz unten."""
+    try:
+        upcoming = alarm.get("next_fire") if alarm.get("enabled") else None
+        if upcoming:
+            return (0, float(upcoming), 0, 0)
+        return (1, 0.0, int(alarm.get("hour") or 0), int(alarm.get("minute") or 0))
+    except Exception:
+        return (2, 0.0, 0, 0)
+
+
+def _row(t: dict, alarm: dict, owners: set) -> str:
+    """Eine Zeile der Liste. Werte von Nutzern und Server werden maskiert."""
+    e = html.escape
+    on = alarm.get("enabled") is True
+    source = _source(t, alarm)
+    label = str(alarm.get("label") or "").strip()
+    title = label or source
+    # Aktueller Name aus MA (`player_shown`), sonst der beim Speichern abgelegte.
+    meta = [str(alarm.get("player_shown") or alarm.get("player_name") or alarm.get("player_id") or "")]
+    if label and source:
+        meta.append(source)
+    meta.append(_volume(t, alarm))
+    if len(owners) > 1 and alarm.get("user_name"):
+        meta.append(t["alarm_by"].format(name=str(alarm["user_name"])))
+    lines = [f'<p class="title">{e(title)}' + ("" if on else f'<span class="badge">{e(t["alarm_off"])}</span>') + "</p>",
+             f'<p class="meta">{e(" · ".join(m for m in meta if m))}</p>']
+    if on and alarm.get("next_fire"):
+        when = _moment(t, alarm["next_fire"], alarm.get("timezone"))
+        lines.append(f'<p class="next">{e(t["alarm_next"].format(when=when))}</p>')
+    result = alarm.get("last_result")
+    if isinstance(result, dict) and result.get("status"):
+        text, bad = _result(t, result)
+        when = _occurrence(t, result, alarm.get("timezone"))
+        if when:
+            lines.append(f'<p class="last">{e(t["alarm_last"].format(when=when))}</p>')
+        lines.append(f'<p class="last{" bad" if bad else ""}">{e(text)}</p>')
+    clock = f'{int(alarm["hour"]):02d}:{int(alarm["minute"]):02d}'
+    return (f'<li class="{"" if on else "off"}"><div class="clock"><strong>{clock}</strong>'
+            f'<span>{e(_days(t, alarm))}</span></div><div class="what">{"".join(lines)}</div></li>')
+
+
+def alarm_list(t: dict, status: dict) -> str:
+    """Abschnitt „Wecker“ mit allen Weckern der Brücke (#361), nur zum Ansehen.
+    Nur über Home Assistant (`controls`): Port 8090 hat keine Anmeldung, und
+    wann jemand aufsteht, geht das Heimnetz nichts an. Ohne Wecker leer, damit
+    die Seite für Nutzer ohne Wecker aussieht wie bisher. Namen, Bezeichnungen
+    und Quellen kommen von den Nutzern und werden maskiert."""
+    alarms = status.get("alarm_list")
+    if not status.get("controls") or not alarms:
+        return ""
+    e = html.escape
+    alarms = [a for a in alarms if isinstance(a, dict)]
+    owners = {u for a in alarms if isinstance(u := a.get("user_id"), str) and u}
+    rows = []
+    for alarm in sorted(alarms, key=_order):
+        # Ein unlesbarer Eintrag (von Hand bearbeitet, beschädigt) darf die
+        # Seite samt Tasten nicht mitreißen: er fehlt dann nur in der Liste.
+        try:
+            rows.append(_row(t, alarm, owners))
+        except Exception as err:
+            log.warning("Wecker %s nicht darstellbar: %s", alarm.get("id"), type(err).__name__)
+    if not rows:
+        return ""
+    return (f'<section class="status"><h2>{e(t["alarms"])}</h2>'
+            f'<ul class="alarms">{"".join(rows)}</ul></section>')
 
 
 def live(lang: str, status: dict) -> dict:
     """Die beiden Blöcke, die sich ändern; die Seite tauscht nur sie aus."""
     t = TEXT.get(lang, TEXT["en"])
-    return {"now": now_playing(t, status.get("now") or [], bool(status.get("controls"))), "facts": facts(t, status)}
+    return {"now": now_playing(t, status.get("now") or [], bool(status.get("controls"))), "facts": facts(t, status),
+            "alarms": alarm_list(t, status)}
 
 
 # Holt nur die veränderlichen Blöcke und setzt sie nur bei einer Änderung ein.
@@ -261,7 +512,7 @@ async function refresh() {
     const r = await fetch("live", { cache: "no-store" });
     if (!r.ok) return;
     const blocks = await r.json();
-    for (const id of ["now", "facts"]) {
+    for (const id of ["now", "facts", "alarms"]) {
       if (seen[id] === blocks[id]) continue;
       seen[id] = blocks[id];
       const box = document.getElementById(id), old = document.activeElement;
@@ -298,7 +549,9 @@ document.addEventListener("visibilitychange", refresh);
 def render(lang: str, status: dict) -> str:
     """HTML der Seite. `status`: version, connected, server_version, players,
     sessions (Anzahl), start (bool), now (Liste: title, artist, speakers,
-    playing, thumb, player_id, radio, spoken, favorite), controls (bool)."""
+    playing, thumb, player_id, radio, spoken, favorite), controls (bool),
+    alarms (None oder active, next, timezone), alarm_list (nur über Ingress:
+    die Wecker wie `/v1/alarms` sie zeigt, mit next_fire)."""
     t = TEXT.get(lang, TEXT["en"])
     e = html.escape
     store = e(APP_STORE.format(ct="HA-Bridge-panel"))
@@ -341,6 +594,7 @@ def render(lang: str, status: dict) -> str:
     <div id="now">{blocks["now"]}</div>
     <p id="failed" role="alert" hidden>{e(t["failed"])}</p>
   </section>
+  <div id="alarms">{blocks["alarms"]}</div>
   <section class="status">
     <h2>{e(t["status"])}</h2>
     <div id="facts">{blocks["facts"]}</div>

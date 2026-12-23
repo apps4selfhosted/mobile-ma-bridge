@@ -26,7 +26,9 @@ The bridge forwards player changes from your Music Assistant server through
 our push relay to Apple's push service, so the lock-screen session of Mobile MA (iOS 27) stays current
 while the app is asleep. It runs next to your server, either as a Home
 Assistant app (add-on) or as a Docker container. One bridge serves one Music
-Assistant server. Its status page (Open Web UI in Home Assistant, or
+Assistant server. With Mobile MA 5.3 or later it also starts your alarms on time,
+even when no iPhone is awake (Music Assistant 2.10 or later, bridge token of
+an administrator or a service account). Its status page (Open Web UI in Home Assistant, or
 `http://<host>:8090/`) shows whether it reached Music Assistant and whether
 the app is paired.
 
@@ -52,7 +54,8 @@ Details: [mobile_ma_bridge/DOCS.md](mobile_ma_bridge/DOCS.md).
 The repository also offers a beta of the bridge: **Mobile MA Bridge (Beta)**.
 It is a pre-release that gets new features first and may contain bugs. It
 works with Mobile MA as before, including the version on the App Store today.
-Alarms come with Mobile MA 5.3. You choose the beta by running it in place of
+Right now both bridges are the same version, 0.5.0, so there is no need to
+switch. You choose the beta by running it in place of
 the stable bridge: keep the stable one installed, just stopped, so its
 settings stay. Only one of the two may run, both use port 8090, where
 Mobile MA looks for the bridge.
@@ -72,9 +75,9 @@ Switching back:
 2. Start **Mobile MA Bridge** again and switch its Start on boot back on.
 3. Tap **Search for Bridge** in Mobile MA once more.
 
-The stable bridge has no alarms yet: alarms set with the beta do not go off
-while it runs. They stay in the beta and go off again when you switch back to
-it.
+Each bridge keeps its own alarms: alarms set with the beta do not go off while
+the stable bridge runs, so set them again there. They stay in the beta and go
+off again when you switch back to it.
 
 If the beta is not listed in the store, turn on **Advanced mode** in your user
 profile, if your Home Assistant version still has it.
@@ -99,14 +102,14 @@ by hand.
 | Variable | Required | Meaning |
 |---|---|---|
 | `MA_URL` | yes | Music Assistant as seen from the container, e.g. `http://192.168.1.10:8095` |
-| `MA_TOKEN` | yes | Long-lived access token from the Music Assistant settings |
+| `MA_TOKEN` | yes | Long-lived access token from the Music Assistant settings; for alarms of an administrator or a service account |
 | `LOG_LEVEL` | no | `DEBUG`, `INFO` (default), `WARNING`, `ERROR` |
 | `RELAY_APNS_ENV` | no | `sandbox` only for development builds installed from Xcode |
 | `LOCAL_PLAYER_ID` | no | Player id of the iPhone's own player, never starts a session |
 | `CHANNEL_ID`, `CHANNEL_SECRET` | no | Fixed relay channel; by default the bridge creates one and keeps it in `/data` |
 
-The named volume `bridge-data` holds the relay channel and the registered
-sessions. Keep it when you update the container.
+The named volume `bridge-data` holds the relay channel, the registered
+sessions and the alarms. Keep it when you update the container.
 
 ## What to expect
 
