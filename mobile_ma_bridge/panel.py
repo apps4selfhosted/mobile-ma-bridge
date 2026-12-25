@@ -6,16 +6,29 @@ Assistant die Seite unter /api/hassio_ingress/<token>/ ausliefert. Die Seite
 zeigt keine Geheimnisse (kein Token, kein Kanal-Secret) – sie ist wie /healthz
 im Heimnetz offen.
 
-Sprache: Deutsch, wenn der Browser Deutsch zuerst nennt, sonst Englisch.
+Sprache (#1238): alle Sprachen der App (`panel_text.py`). In Home Assistant
+gilt die Sprache des HA-Profils (die Seite liest sie im Ingress-Rahmen und
+lädt sich mit `?lang=` neu), sonst die des Browsers; Rückfall Englisch.
+Arabisch läuft von rechts nach links, die Tasten bleiben links nach rechts.
+
+Hell/Dunkel (#1238): In Home Assistant folgt die Seite dem Design des
+HA-Profils (Hell, Dunkel oder Automatisch = wie das System). Die Ingress-Seite
+hat denselben Ursprung wie Home Assistant und liest dort `hass.themes.darkMode`,
+ersatzweise `selectedTheme` im localStorage. Außerhalb von Home Assistant
+(Docker, Port 8090) gilt die Einstellung des Systems.
+
 „Inoffiziell“ steht immer zuerst (Beanstandung 02.10.2026).
 """
 from __future__ import annotations
 
 import html
+import json
 import logging
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
+
+from panel_text import LANGUAGES, RTL, TEXT
 
 WWW = Path(__file__).with_name("www")
 log = logging.getLogger("bridge.panel")
@@ -24,6 +37,10 @@ log = logging.getLogger("bridge.panel")
 APP_STORE = "https://apps.apple.com/app/mobile-ma/id6761258120?pt=128697224&ct={ct}&mt=8"
 GUIDE = "https://www.mobile-ma.app/{lang}/remote-session/"
 SITE = "https://www.mobile-ma.app/{lang}/"
+# Die Landingpage gibt es in jeder Sprache der App (#1238); Pfade klein geschrieben.
+SITE_LANGUAGES = {lang: lang.lower() for lang in LANGUAGES}
+# App-Store-Plaketten, die als Datei vorliegen; sonst die englische.
+BADGES = ("de", "en")
 
 ASSETS = {
     "appicon.png": "image/png",
@@ -32,145 +49,17 @@ ASSETS = {
     "appstore-qr.svg": "image/svg+xml",
 }
 
-TEXT = {
-    "en": {
-        "title": "Mobile MA",
-        "unofficial": "Unofficial. Mobile MA is an independent app and is not affiliated with Music Assistant or the Open Home Foundation.",
-        "headline": "Your music. Your server. Everywhere.",
-        "pitch": "Mobile MA is an independent app for Music Assistant on iPhone, iPad, Mac and Apple TV. "
-                 "Control every player and multiroom group, browse your library and stream straight to your iPhone – "
-                 "at home or on the go. It talks directly to your own server, no account needed.",
-        "chips": ["iPhone", "iPad", "Mac", "Apple TV", "Apple Watch", "CarPlay", "Siri & Widgets"],
-        "price": "Free on the App Store. Unlimited is a one-time purchase, no subscription.",
-        "badge_alt": "Download on the App Store",
-        "scan": "Scan with your iPhone",
-        "more": "More about the app",
-        "now": "Now playing",
-        "paused": "Paused",
-        "nothing": "Nothing is playing right now.",
-        "on": "on",
-        "failed": "Music Assistant did not carry out the command.",
-        "buttons": {"favorite": "Add to favorites", "unfavorite": "Remove from favorites", "previous": "Previous track",
-                    "back": "Skip back 15 seconds", "play": "Play", "pause": "Pause", "next": "Next track",
-                    "forward": "Skip forward 30 seconds"},
-        "status": "Bridge status",
-        "version": "Bridge version",
-        "ma": "Music Assistant",
-        "ma_ok": "connected",
-        "ma_bad": "not connected – check the address and token in the configuration and the log",
-        "players": "Players",
-        "sessions": "Lock-screen sessions",
-        "start": "App registered",
-        "alarms": "Alarms",
-        "alarms_active": "{n} active",
-        "months": ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"],
-        "weekday_names": ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
-        "once": "Once",
-        "daily": "Daily",
-        "weekdays": "Weekdays",
-        "weekends": "Weekends",
-        "alarm_off": "Off",
-        "alarm_next": "Next time: {when}",
-        "alarm_by": "Set by {name}",
-        "alarm_last": "Last alarm: {when}",
-        "alarm_volume": "Volume {target} %",
-        "source_named": "{kind} “{name}”",
-        "alarm_ramp": "Volume {start} → {target} % over {minutes} min",
-        "kinds": {"playlist": "Playlist", "radio": "Radio", "album": "Album",
-                  "favorite_tracks": "Favorite tracks, shuffled"},
-        "results": {"ok": "The music started.", "skipped": "Skipped.", "missed": "Missed – the bridge was not running.",
-                    "cancelled": "Cancelled.",
-                    "player not found": "Failed: the player was not found.",
-                    "user not found or disabled": "Failed: the Music Assistant user no longer exists or is disabled.",
-                    "user not allowed": "Failed: the Music Assistant user may no longer control players.",
-                    "player not allowed": "Failed: the Music Assistant user may no longer use this player.",
-                    "server_too_old": "Failed: Music Assistant is older than 2.10.",
-                    "no_impersonation": "Failed: the bridge needs a token of an admin or service account.",
-                    "not_connected": "Failed: the bridge was not connected to Music Assistant.",
-                    "did not start playing": "Failed: the player did not start playing.",
-                    "other": "Failed: {detail}"},
-        "yes": "yes",
-        "no": "not yet",
-        "setup": "Pair the app: in Mobile MA open Settings › Remote Session, switch it on and tap Search for Bridge.",
-        "needs": "Remote Session needs iOS 27 and Mobile MA Unlimited.",
-        "guide": "Step-by-step guide",
-        "refresh": "“Now playing” and the status update by themselves.",
-    },
-    "de": {
-        "title": "Mobile MA",
-        "unofficial": "Inoffiziell. Mobile MA ist eine unabhängige App und gehört nicht zu Music Assistant oder der Open Home Foundation.",
-        "headline": "Deine Musik. Dein Server. Überall.",
-        "pitch": "Mobile MA ist eine unabhängige App für Music Assistant auf iPhone, iPad, Mac und Apple TV. "
-                 "Steuere jeden Player und jede Multiroom-Gruppe, stöbere in deiner Bibliothek und höre direkt auf "
-                 "dem iPhone – zu Hause und unterwegs. Sie spricht direkt mit deinem eigenen Server, ganz ohne Konto.",
-        "chips": ["iPhone", "iPad", "Mac", "Apple TV", "Apple Watch", "CarPlay", "Siri & Widgets"],
-        "price": "Kostenlos im App Store. Unlimited ist ein einmaliger Kauf, kein Abo.",
-        "badge_alt": "Laden im App Store",
-        "scan": "Mit dem iPhone scannen",
-        "more": "Mehr über die App",
-        "now": "Läuft gerade",
-        "paused": "Pausiert",
-        "nothing": "Gerade läuft nichts.",
-        "on": "auf",
-        "failed": "Music Assistant hat den Befehl nicht ausgeführt.",
-        "buttons": {"favorite": "Zu Favoriten hinzufügen", "unfavorite": "Aus Favoriten entfernen", "previous": "Vorheriger Titel",
-                    "back": "15 Sekunden zurück", "play": "Wiedergabe", "pause": "Pause", "next": "Nächster Titel",
-                    "forward": "30 Sekunden vor"},
-        "status": "Stand der Brücke",
-        "version": "Version der Brücke",
-        "ma": "Music Assistant",
-        "ma_ok": "verbunden",
-        "ma_bad": "nicht verbunden – Adresse und Token in der Konfiguration und das Protokoll prüfen",
-        "players": "Player",
-        "sessions": "Sitzungen auf dem Sperrbildschirm",
-        "start": "App angemeldet",
-        "alarms": "Wecker",
-        "alarms_active": "{n} aktiv",
-        "months": None,
-        "weekday_names": ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"],
-        "once": "Einmalig",
-        "daily": "Täglich",
-        "weekdays": "Wochentags",
-        "weekends": "Wochenende",
-        "alarm_off": "Aus",
-        "alarm_next": "Nächstes Mal: {when}",
-        "alarm_by": "Gestellt von {name}",
-        "alarm_last": "Letzter Wecker: {when}",
-        "alarm_volume": "Lautstärke {target} %",
-        "source_named": "{kind} „{name}“",
-        "alarm_ramp": "Lautstärke {start} → {target} % in {minutes} Min.",
-        "kinds": {"playlist": "Playlist", "radio": "Radio", "album": "Album",
-                  "favorite_tracks": "Lieblingslieder gemischt"},
-        "results": {"ok": "Die Musik hat begonnen.", "skipped": "Übersprungen.",
-                    "missed": "Verpasst – die Brücke lief nicht.", "cancelled": "Abgebrochen.",
-                    "player not found": "Fehlgeschlagen: Der Player wurde nicht gefunden.",
-                    "user not found or disabled": "Fehlgeschlagen: Der Music-Assistant-Benutzer existiert nicht mehr oder ist deaktiviert.",
-                    "user not allowed": "Fehlgeschlagen: Der Music-Assistant-Benutzer darf keine Player mehr steuern.",
-                    "player not allowed": "Fehlgeschlagen: Der Music-Assistant-Benutzer darf diesen Player nicht mehr verwenden.",
-                    "server_too_old": "Fehlgeschlagen: Music Assistant ist älter als 2.10.",
-                    "no_impersonation": "Fehlgeschlagen: Die Brücke braucht ein Token eines Admins oder Dienstkontos.",
-                    "not_connected": "Fehlgeschlagen: Die Brücke war nicht mit Music Assistant verbunden.",
-                    "did not start playing": "Fehlgeschlagen: Der Player hat nicht angefangen zu spielen.",
-                    "other": "Fehlgeschlagen: {detail}"},
-        "yes": "ja",
-        "no": "noch nicht",
-        "setup": "App koppeln: in Mobile MA Einstellungen › Fernsitzung öffnen, einschalten und „Brücke suchen“ tippen.",
-        "needs": "Die Fernsitzung braucht iOS 27 und Mobile MA Unlimited.",
-        "guide": "Anleitung Schritt für Schritt",
-        "refresh": "„Läuft gerade“ und der Status aktualisieren sich von selbst.",
-    },
-}
-
 CSS = """
-:root { color-scheme: dark; --bg:#0b111a; --card:#121b27; --line:#223042; --text:#e8eef5; --muted:#9fb0c2;
-        --teal:#1fd1b2; --bad:#ff7a6b; }
+:root { color-scheme: light; LIGHT }
+:root[data-scheme="dark"] { color-scheme: dark; DARK }
+@media (prefers-color-scheme: dark) { :root:not([data-scheme]) { color-scheme: dark; DARK } }
 * { box-sizing: border-box; }
 body { margin:0; background:var(--bg); color:var(--text);
        font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 main { max-width: 920px; margin: 0 auto; padding: 24px 20px 40px; }
 .unofficial { color:var(--muted); font-size:13px; margin:0 0 16px; }
 .hero { display:grid; grid-template-columns: 1fr auto; gap:28px; align-items:center;
-        background: radial-gradient(120% 140% at 0% 0%, #12403c 0%, #121b27 55%, #24183a 100%);
+        background: var(--hero);
         border:1px solid var(--line); border-radius:20px; padding:28px; }
 .brand { display:flex; gap:16px; align-items:center; margin-bottom:14px; }
 .brand img { width:64px; height:64px; border-radius:15px; }
@@ -178,13 +67,13 @@ main { max-width: 920px; margin: 0 auto; padding: 24px 20px 40px; }
 .brand p { margin:2px 0 0; color:var(--teal); font-weight:600; }
 .pitch { margin:0 0 14px; font-size:16px; }
 .chips { display:flex; flex-wrap:wrap; gap:8px; margin:0 0 18px; padding:0; list-style:none; }
-.chips li { border:1px solid var(--line); background:rgba(255,255,255,.04); border-radius:999px; padding:3px 12px; font-size:13px; }
+.chips li { border:1px solid var(--line); background:var(--chip); border-radius:999px; padding:3px 12px; font-size:13px; }
 .cta { display:flex; flex-wrap:wrap; gap:14px; align-items:center; }
 .cta img { height:48px; width:auto; display:block; }
 .cta a.more { color:var(--teal); }
 .price { color:var(--muted); font-size:13px; margin:12px 0 0; }
 .qr { text-align:center; }
-.qr a { display:block; background:#fff; padding:10px; border-radius:14px; }
+.qr a { display:block; background:#fff; padding:10px; border-radius:14px; border:1px solid var(--line); }
 .qr img { width:150px; height:150px; display:block; image-rendering:pixelated; }
 .qr span { display:block; color:var(--muted); font-size:13px; margin-top:8px; }
 .status { margin-top:20px; background:var(--card); border:1px solid var(--line); border-radius:16px; padding:20px 24px; }
@@ -206,10 +95,10 @@ dd { margin:0; }
 .now .on { color:var(--teal); font-size:13px; }
 .now .artist { color:var(--muted); }
 .now .text { flex:1 1 180px; }
-.now .keys { display:flex; gap:4px; flex:none; }
+.now .keys { display:flex; gap:4px; flex:none; direction:ltr; }
 .keys button { width:44px; height:44px; padding:0; border:0; border-radius:50%; background:none; color:var(--text); cursor:pointer;
                display:grid; place-items:center; font:600 13px/1 inherit; }
-.keys button:hover { background:rgba(255,255,255,.08); }
+.keys button:hover { background:var(--hover); }
 .keys button:focus-visible { outline:2px solid var(--teal); }
 .keys button:disabled { opacity:.4; }
 .keys svg { width:22px; height:22px; fill:currentColor; }
@@ -233,15 +122,59 @@ footer { color:var(--muted); font-size:12px; margin-top:14px; }
 .alarms .last.bad { color:var(--bad); }
 .alarms .off { opacity:.55; }
 .alarms .badge { display:inline-block; border:1px solid var(--line); border-radius:999px; padding:0 8px; font-size:12px;
-                 color:var(--muted); margin-left:6px; vertical-align:2px; }
+                 color:var(--muted); margin-inline-start:6px; vertical-align:2px; }
 @media (max-width: 640px) { .now { flex-wrap:wrap; } .now .keys { width:100%; justify-content:center; } .hero { grid-template-columns: 1fr; } .qr { display:none; } }
 """
+# Dunkel = die bisherige Seite; Hell mit dunklerem Türkis (Kontrast ≥ 4,5:1 auf Weiß).
+DARK = ("--bg:#0b111a; --card:#121b27; --line:#223042; --text:#e8eef5; --muted:#9fb0c2; --teal:#1fd1b2; "
+        "--bad:#ff7a6b; --chip:rgba(255,255,255,.04); --hover:rgba(255,255,255,.08); "
+        "--hero:radial-gradient(120% 140% at 0% 0%, #12403c 0%, #121b27 55%, #24183a 100%);")
+LIGHT = ("--bg:#f3f5f8; --card:#ffffff; --line:#d5dde6; --text:#14202e; --muted:#566578; --teal:#08786a; "
+         "--bad:#c0392b; --chip:rgba(20,32,46,.04); --hover:rgba(20,32,46,.07); "
+         "--hero:radial-gradient(120% 140% at 0% 0%, #d4f2ec 0%, #ffffff 55%, #ece4f8 100%);")
+CSS = CSS.replace("DARK", DARK).replace("LIGHT", LIGHT)
 
 
-def language(accept_language: str | None) -> str:
-    """'de', wenn der Browser Deutsch an erster Stelle nennt, sonst 'en'."""
-    first = (accept_language or "").split(",")[0].strip().lower()
-    return "de" if first.startswith("de") else "en"
+_BY_LOWER = {code.lower(): code for code in LANGUAGES}
+# Nur die Grundsprache genannt: Portugiesisch heißt im Browser meist Brasilien
+# (CLDR „pt“ = pt-BR). Home Assistant nennt Portugal „pt“, das übersetzt die Seite selbst.
+_BASE = {"pt": "pt-BR"}
+
+
+def _supported(tag: str) -> str | None:
+    tag = tag.strip().replace("_", "-").lower()
+    if not tag or tag == "*":
+        return None
+    if tag in _BY_LOWER:
+        return _BY_LOWER[tag]
+    base = tag.split("-")[0]
+    return _BY_LOWER.get(base) or _BASE.get(base)
+
+
+def language(accept_language: str | None, wanted: str | None = None) -> str:
+    """Sprache der Seite: `wanted` (`?lang=`, von der Seite aus dem HA-Profil
+    gesetzt), sonst die erste unterstützte des Browsers nach Gewicht (q),
+    sonst Englisch."""
+    if wanted and wanted in LANGUAGES:
+        return wanted
+    ranked = []
+    for pos, part in enumerate((accept_language or "").split(",")):
+        tag, _, params = part.partition(";")
+        q = 1.0
+        for param in params.split(";"):
+            key, _, value = param.strip().partition("=")
+            if key == "q":
+                try:
+                    q = float(value)
+                except ValueError:
+                    q = 0.0
+        if q > 0:
+            ranked.append((-q, pos, tag))
+    for _, _, tag in sorted(ranked):
+        found = _supported(tag)
+        if found:
+            return found
+    return "en"
 
 
 def asset(name: str) -> tuple[bytes, str] | None:
@@ -331,21 +264,27 @@ def alarm_line(t: dict, status: dict) -> str:
     info = status.get("alarms")
     if not info:
         return ""
-    text = t["alarms_active"].format(n=int(info.get("active") or 0))
+    n = int(info.get("active") or 0)
+    form = t["alarms_active"]
+    if isinstance(form, dict):
+        form = form["one"] if n == 1 else form["other"]
+    text = form.format(n=n)
     return f'\n      <dt>{html.escape(t["alarms"])}</dt><dd>{html.escape(text)}</dd>'
 
 
-def _moment(t: dict, ts: float, tz_name: str | None, with_weekday: bool = True) -> str:
-    """„Mo 22.12. 06:30“ bzw. „Mon, Dec 22, 06:30“ in der Zeitzone des Weckers."""
+def _when(t: dict, at: datetime) -> str:
+    """Termin in der Form der Sprache: „Mo 22.12. 06:30“, „Mon, Dec 22, 06:30“ …"""
+    return t["moment"].format(wd=t["weekday_names"][at.weekday()], d=at.day, m=at.month, mm=f"{at.month:02d}",
+                              mon=t["months"][at.month - 1], hm=f"{at:%H:%M}")
+
+
+def _moment(t: dict, ts: float, tz_name: str | None) -> str:
+    """Zeitpunkt `ts` in der Zeitzone des Weckers."""
     try:
         tz = ZoneInfo(tz_name or "UTC")
     except Exception:
         tz = ZoneInfo("UTC")
-    at = datetime.fromtimestamp(float(ts), tz)
-    day = t["weekday_names"][at.weekday()]
-    if not t["months"]:
-        return (f"{day} " if with_weekday else "") + f"{at.day}.{at.month}. {at:%H:%M}"
-    return (f"{day}, " if with_weekday else "") + f"{t['months'][at.month - 1]} {at.day}, {at:%H:%M}"
+    return _when(t, datetime.fromtimestamp(float(ts), tz))
 
 
 def _occurrence(t: dict, result: dict, tz_name: str | None) -> str:
@@ -355,11 +294,7 @@ def _occurrence(t: dict, result: dict, tz_name: str | None) -> str:
     key = result.get("occurrence")
     try:
         day, clock = str(key).split("T")
-        moment = datetime.fromisoformat(f"{day}T{clock}")
-        name = t["weekday_names"][moment.weekday()]
-        if not t["months"]:
-            return f"{name} {moment.day}.{moment.month}. {moment:%H:%M}"
-        return f"{name}, {t['months'][moment.month - 1]} {moment.day}, {moment:%H:%M}"
+        return _when(t, datetime.fromisoformat(f"{day}T{clock}"))
     except Exception:
         pass
     try:
@@ -381,7 +316,7 @@ def _days(t: dict, alarm: dict) -> str:
         return t["weekdays"]
     if days == [6, 7]:
         return t["weekends"]
-    return ", ".join(t["weekday_names"][d - 1] for d in days)
+    return t.get("sep", ", ").join(t["weekday_names"][d - 1] for d in days)
 
 
 def _source(t: dict, alarm: dict) -> str:
@@ -503,13 +438,60 @@ def live(lang: str, status: dict) -> dict:
             "alarms": alarm_list(t, status)}
 
 
+# Läuft im Kopf, vor dem ersten Zeichnen (#1238). Liest im Ingress-Rahmen das
+# Design und die Sprache des HA-Profils. Der Rahmen hat denselben Ursprung wie
+# Home Assistant; außerhalb (Port 8090) wirft der Zugriff, dann gilt das System.
+# `hass.themes.darkMode` ist das, was HA gerade zeigt (Automatisch schon
+# aufgelöst); `selectedTheme.dark` fehlt bei Automatisch.
+HEAD_SCRIPT = """
+(() => {
+  const root = document.documentElement, system = matchMedia("(prefers-color-scheme: dark)");
+  function hass() {
+    for (const win of [window.parent, window.top]) {
+      try {
+        if (win === window) continue;
+        const h = win.document.querySelector("home-assistant")?.hass;
+        if (h) return h;
+      } catch (e) { /* anderer Ursprung: kein Home Assistant */ }
+    }
+    return null;
+  }
+  function dark() {
+    const mode = hass()?.themes?.darkMode;
+    if (typeof mode === "boolean") return mode;
+    try {
+      const saved = JSON.parse(localStorage.getItem("selectedTheme") || "null");
+      if (typeof saved?.dark === "boolean") return saved.dark;
+    } catch (e) { /* kein Zugriff oder kein JSON */ }
+    return system.matches;
+  }
+  function apply() {
+    const scheme = dark() ? "dark" : "light";
+    if (root.dataset.scheme !== scheme) root.dataset.scheme = scheme;
+  }
+  apply();
+  system.addEventListener("change", apply);
+  addEventListener("storage", apply);
+  setInterval(apply, 1000);
+  // Sprache des HA-Profils; Portugal heißt dort „pt“.
+  const known = LANGS, wanted = { pt: "pt-PT" }, ha = hass()?.language;
+  const code = ha && (wanted[ha] || known.find(c => c.toLowerCase() === ha.toLowerCase())
+                      || known.find(c => c === ha.split("-")[0]));
+  const url = new URL(location.href);
+  if (code && code !== root.lang && url.searchParams.get("lang") !== code) {
+    url.searchParams.set("lang", code);
+    location.replace(url);
+  }
+})();
+"""
+
 # Holt nur die veränderlichen Blöcke und setzt sie nur bei einer Änderung ein.
 SCRIPT = """
 const seen = {};
 async function refresh() {
   if (document.hidden) return;
   try {
-    const r = await fetch("live", { cache: "no-store" });
+    const r = await fetch("live?lang=" + encodeURIComponent(document.documentElement.lang), { cache: "no-store" });
     if (!r.ok) return;
     const blocks = await r.json();
     for (const id of ["now", "facts", "alarms"]) {
@@ -552,19 +534,25 @@ def render(lang: str, status: dict) -> str:
     playing, thumb, player_id, radio, spoken, favorite), controls (bool),
     alarms (None oder active, next, timezone), alarm_list (nur über Ingress:
     die Wecker wie `/v1/alarms` sie zeigt, mit next_fire)."""
-    t = TEXT.get(lang, TEXT["en"])
+    lang = lang if lang in TEXT else "en"
+    t = TEXT[lang]
     e = html.escape
+    site = SITE_LANGUAGES.get(lang, "en")
+    badge = lang if lang in BADGES else "en"
+    head_script = HEAD_SCRIPT.replace("LANGS", json.dumps(list(LANGUAGES)))
     store = e(APP_STORE.format(ct="HA-Bridge-panel"))
     store_qr = e(APP_STORE.format(ct="HA-Bridge-panel-qr"))
     chips = "".join(f"<li>{e(c)}</li>" for c in t["chips"])
     blocks = live(lang, status)
     return f"""<!DOCTYPE html>
-<html lang="{lang}">
+<html lang="{lang}" dir="{"rtl" if lang in RTL else "ltr"}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
 <noscript><meta http-equiv="refresh" content="30"></noscript>
 <title>{e(t["title"])}</title>
+<script>{head_script}</script>
 <style>{CSS}</style>
 </head>
 <body>
@@ -579,8 +567,8 @@ def render(lang: str, status: dict) -> str:
       <p class="pitch">{e(t["pitch"])}</p>
       <ul class="chips">{chips}</ul>
       <div class="cta">
-        <a href="{store}" target="_blank" rel="noopener"><img src="appstore-badge-{lang}.svg" alt="{e(t["badge_alt"])}"></a>
-        <a class="more" href="{e(SITE.format(lang=lang))}" target="_blank" rel="noopener">{e(t["more"])}</a>
+        <a href="{store}" target="_blank" rel="noopener"><img src="appstore-badge-{badge}.svg" alt="{e(t["badge_alt"])}"></a>
+        <a class="more" href="{e(SITE.format(lang=site))}" target="_blank" rel="noopener">{e(t["more"])}</a>
       </div>
       <p class="price">{e(t["price"])}</p>
     </div>
@@ -598,7 +586,7 @@ def render(lang: str, status: dict) -> str:
   <section class="status">
     <h2>{e(t["status"])}</h2>
     <div id="facts">{blocks["facts"]}</div>
-    <p class="hint">{e(t["needs"])} <a href="{e(GUIDE.format(lang=lang))}" target="_blank" rel="noopener">{e(t["guide"])}</a></p>
+    <p class="hint">{e(t["needs"])} <a href="{e(GUIDE.format(lang=site))}" target="_blank" rel="noopener">{e(t["guide"])}</a></p>
     <footer>{e(t["refresh"])}</footer>
   </section>
 </main>

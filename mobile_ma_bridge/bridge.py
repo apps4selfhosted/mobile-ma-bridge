@@ -52,7 +52,7 @@ import panel
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.5.0"
+BRIDGE_VERSION = "0.6.0"
 # Über die Seitenleiste von Home Assistant kommt jede Anfrage von dieser festen
 # Adresse im internen Netz, und Home Assistant hat die Anmeldung geprüft. Port
 # 8090 im Heimnetz hat keine eigene Anmeldung — dort gibt es keine Tasten.
@@ -1230,12 +1230,17 @@ class Bridge:
                                  for a in self.alarms.alarms] if controls else None,
                   "now": await self.now_playing() if self.ws is not None else []}
 
+    @staticmethod
+    def panel_language(request: web.Request) -> str:
+        """Sprache der Statusseite: `?lang=` (Sprache des HA-Profils, #1238), sonst der Browser."""
+        return panel.language(request.headers.get("Accept-Language"), request.query.get("lang"))
+
     async def handle_live(self, request: web.Request) -> web.Response:
-        blocks = panel.live(panel.language(request.headers.get("Accept-Language")), await self.panel_status(request))
+        blocks = panel.live(self.panel_language(request), await self.panel_status(request))
         return web.json_response(blocks, headers={"Cache-Control": "no-store"})
 
     async def handle_panel(self, request: web.Request) -> web.Response:
-        body = panel.render(panel.language(request.headers.get("Accept-Language")), await self.panel_status(request))
+        body = panel.render(self.panel_language(request), await self.panel_status(request))
         return web.Response(text=body, content_type="text/html", headers={"Cache-Control": "no-store"})
 
     async def handle_asset(self, request: web.Request) -> web.Response:

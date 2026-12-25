@@ -1,0 +1,28 @@
+configuration:
+  ma_url:
+    name: Adres van Music Assistant
+    description: >-
+      Adres van je Music Assistant-server gezien vanuit deze add-on,
+      bijvoorbeeld http://192.168.1.10:8095. Eén bridge hoort bij precies één
+      server.
+  ma_token:
+    name: Token voor Music Assistant
+    description: >-
+      Langlevend toegangstoken, aangemaakt in de instellingen van Music
+      Assistant. Voor wekkers moet het van een beheerder of een serviceaccount
+      zijn.
+  log_level:
+    name: Logniveau
+    description: Gebruik debug alleen bij het zoeken naar een probleem.
+  relay_apns_env:
+    name: Apple-pushomgeving
+    description: >-
+      Leeg laten voor builds uit de App Store en TestFlight. Alleen
+      ontwikkelbuilds die vanuit Xcode zijn geïnstalleerd hebben sandbox nodig.
+  local_player_id:
+    name: Speler om over te slaan
+    description: >-
+      Speler-ID van de eigen Music Assistant-speler van de iPhone. Die start
+      nooit een sessie op zijn eigen toegangsscherm. Optioneel.
+network:
+  8090/tcp: Tokenregistratie en wekkers van de Mobile MA-app, statuspagina (alleen lokaal netwerk)

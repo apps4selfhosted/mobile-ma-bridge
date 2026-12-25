@@ -28,7 +28,7 @@ Music Assistant ──events──▶ Bridge ──HTTPS──▶ Push relay ─
 - Mobile MA Unlimited (Remote Session is an Unlimited feature)
 - Your own Music Assistant server
 
-The full step-by-step guide in nine languages:
+The full step-by-step guide in 13 languages:
 https://www.mobile-ma.app/en/remote-session/
 
 ## Setup
@@ -116,6 +116,13 @@ add-on's data folder. There is nothing to copy by hand.
   status page and `/healthz` have no login: anyone in your home network can
   open the status page and see what is playing. Alarm times are only shown
   when you open the page from Home Assistant (**Open Web UI** or the sidebar).
+- **The status page follows Home Assistant.** Opened from Home Assistant, it
+  uses the light or dark mode of your Home Assistant profile (Light, Dark, or
+  Auto, which follows your device) and the language of your profile. On port
+  8090 it follows the light or dark mode and the language of your browser. It
+  speaks every language of the app: English, German, Spanish, French, Czech,
+  Italian, Dutch, Polish, Portuguese (Brazil and Portugal), Swedish, Danish and
+  Arabic; other languages show English.
 
 ## Alarms
 

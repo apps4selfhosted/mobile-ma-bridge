@@ -1,0 +1,26 @@
+configuration:
+  ma_url:
+    name: عنوان Music Assistant
+    description: >-
+      عنوان خادم Music Assistant كما تراه هذه الإضافة، مثل
+      http://192.168.1.10:8095. يخدم كل جسر خادمًا واحدًا فقط.
+  ma_token:
+    name: الرمز المميز لـ Music Assistant
+    description: >-
+      رمز وصول طويل الأمد يُنشأ في إعدادات Music Assistant. للمنبّهات يجب أن يخص
+      حساب مسؤول أو حساب خدمة.
+  log_level:
+    name: مستوى السجل
+    description: استخدم debug فقط عند البحث عن مشكلة.
+  relay_apns_env:
+    name: بيئة الإشعارات الفورية من Apple
+    description: >-
+      اتركه فارغًا لإصدارات App Store وTestFlight. إصدارات التطوير المثبتة من
+      Xcode وحدها تحتاج إلى sandbox.
+  local_player_id:
+    name: المشغّل المستثنى
+    description: >-
+      معرّف مشغّل Music Assistant الخاص بجهاز iPhone نفسه. لا يبدأ أبدًا جلسة
+      على شاشة القفل الخاصة به. اختياري.
+network:
+  8090/tcp: تسجيل الرموز المميزة ومنبّهات تطبيق Mobile MA، وصفحة الحالة (في الشبكة المنزلية فقط)

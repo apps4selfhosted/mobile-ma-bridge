@@ -34,7 +34,7 @@ the app is paired.
 
 You need an iPhone or iPad with iOS 27, Mobile MA 4.9 or later with Mobile MA
 Unlimited, and your own Music Assistant server. The full step-by-step guide in
-nine languages: https://www.mobile-ma.app/en/remote-session/
+13 languages: https://www.mobile-ma.app/en/remote-session/
 
 ## Home Assistant app (add-on)
 
@@ -54,8 +54,8 @@ Details: [mobile_ma_bridge/DOCS.md](mobile_ma_bridge/DOCS.md).
 The repository also offers a beta of the bridge: **Mobile MA Bridge (Beta)**.
 It is a pre-release that gets new features first and may contain bugs. It
 works with Mobile MA as before, including the version on the App Store today.
-Right now both bridges are the same version, 0.5.0, so there is no need to
-switch. You choose the beta by running it in place of
+Right now the stable bridge (0.6.0) is newer than the beta (0.5.0), so there
+is no reason to switch. You choose the beta by running it in place of
 the stable bridge: keep the stable one installed, just stopped, so its
 settings stay. Only one of the two may run, both use port 8090, where
 Mobile MA looks for the bridge.

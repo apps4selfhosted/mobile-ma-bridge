@@ -1,0 +1,26 @@
+configuration:
+  ma_url:
+    name: Adresa Music Assistantu
+    description: >-
+      Adresa tvého serveru Music Assistant z pohledu tohoto doplňku, například
+      http://192.168.1.10:8095. Jeden můstek patří právě k jednomu serveru.
+  ma_token:
+    name: Token pro Music Assistant
+    description: >-
+      Dlouhodobý přístupový token vytvořený v nastavení Music Assistantu. Pro
+      budíky musí patřit správci nebo servisnímu účtu.
+  log_level:
+    name: Úroveň protokolu
+    description: debug používej jen při hledání chyby.
+  relay_apns_env:
+    name: Prostředí push notifikací Apple
+    description: >-
+      Pro buildy z App Storu a TestFlightu nech prázdné. sandbox potřebují jen
+      vývojové buildy nainstalované z Xcode.
+  local_player_id:
+    name: Vynechaný přehrávač
+    description: >-
+      ID vlastního přehrávače Music Assistantu na iPhonu. Nikdy nespustí relaci
+      na vlastní zamčené obrazovce. Volitelné.
+network:
+  8090/tcp: Přihlášení tokenů a budíky aplikace Mobile MA, stavová stránka (jen v domácí síti)

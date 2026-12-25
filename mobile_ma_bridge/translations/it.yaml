@@ -1,0 +1,28 @@
+configuration:
+  ma_url:
+    name: Indirizzo di Music Assistant
+    description: >-
+      Indirizzo del tuo server Music Assistant visto da questo componente
+      aggiuntivo, per esempio http://192.168.1.10:8095. Un bridge serve
+      esattamente un server.
+  ma_token:
+    name: Token di Music Assistant
+    description: >-
+      Token di accesso di lunga durata creato nelle impostazioni di Music
+      Assistant. Per le sveglie deve appartenere a un amministratore o a un
+      account di servizio.
+  log_level:
+    name: Livello di registro
+    description: Usa debug solo per cercare un problema.
+  relay_apns_env:
+    name: Ambiente push di Apple
+    description: >-
+      Lascia vuoto per le build di App Store e TestFlight. Solo le build di
+      sviluppo installate da Xcode richiedono sandbox.
+  local_player_id:
+    name: Lettore da ignorare
+    description: >-
+      ID del lettore Music Assistant dell’iPhone stesso. Non avvia mai una
+      sessione sulla propria schermata di blocco. Facoltativo.
+network:
+  8090/tcp: Registrazione dei token e sveglie dell’app Mobile MA, pagina di stato (solo rete locale)

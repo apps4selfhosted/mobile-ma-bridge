@@ -1,0 +1,26 @@
+configuration:
+  ma_url:
+    name: Adres Music Assistant
+    description: >-
+      Adres twojego serwera Music Assistant widziany z tego dodatku, na przykład
+      http://192.168.1.10:8095. Jeden mostek obsługuje dokładnie jeden serwer.
+  ma_token:
+    name: Token Music Assistant
+    description: >-
+      Długoterminowy token dostępu utworzony w ustawieniach Music Assistant. Dla
+      budzików musi należeć do administratora lub konta usługi.
+  log_level:
+    name: Poziom dziennika
+    description: Używaj debug tylko podczas szukania problemu.
+  relay_apns_env:
+    name: Środowisko push Apple
+    description: >-
+      Zostaw puste dla kompilacji z App Store i TestFlight. Tylko kompilacje
+      deweloperskie zainstalowane z Xcode potrzebują sandbox.
+  local_player_id:
+    name: Pomijany odtwarzacz
+    description: >-
+      ID własnego odtwarzacza Music Assistant na iPhonie. Nigdy nie rozpoczyna
+      sesji na własnym ekranie blokady. Opcjonalne.
+network:
+  8090/tcp: Rejestracja tokenów i budziki aplikacji Mobile MA, strona stanu (tylko sieć lokalna)

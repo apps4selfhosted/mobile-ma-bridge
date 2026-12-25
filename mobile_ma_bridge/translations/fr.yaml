@@ -1,0 +1,28 @@
+configuration:
+  ma_url:
+    name: Adresse de Music Assistant
+    description: >-
+      Adresse de votre serveur Music Assistant vue depuis ce module
+      complémentaire, par exemple http://192.168.1.10:8095. Un pont dessert
+      exactement un serveur.
+  ma_token:
+    name: Jeton Music Assistant
+    description: >-
+      Jeton d’accès longue durée créé dans les réglages de Music Assistant. Pour
+      les alarmes, il doit appartenir à un administrateur ou à un compte de
+      service.
+  log_level:
+    name: Niveau de journalisation
+    description: N’utilisez debug que pour rechercher un problème.
+  relay_apns_env:
+    name: Environnement push d’Apple
+    description: >-
+      Laissez vide pour les versions de l’App Store et de TestFlight. Seules les
+      versions de développement installées depuis Xcode ont besoin de sandbox.
+  local_player_id:
+    name: Lecteur à ignorer
+    description: >-
+      Identifiant du lecteur Music Assistant propre à l’iPhone. Il ne démarre
+      jamais de session sur son propre écran verrouillé. Facultatif.
+network:
+  8090/tcp: Enregistrement des jetons et alarmes de l’app Mobile MA, page d’état (réseau local uniquement)

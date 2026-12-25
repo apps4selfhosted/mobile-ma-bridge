@@ -1,0 +1,27 @@
+configuration:
+  ma_url:
+    name: Adress till Music Assistant
+    description: >-
+      Adressen till din Music Assistant-server sett från det här tillägget, till
+      exempel http://192.168.1.10:8095. En brygga hör till exakt en server.
+  ma_token:
+    name: Token för Music Assistant
+    description: >-
+      Långlivad åtkomsttoken som skapats i inställningarna för Music Assistant.
+      För väckningsalarm måste den tillhöra en administratör eller ett
+      tjänstekonto.
+  log_level:
+    name: Loggnivå
+    description: Använd debug bara när du felsöker.
+  relay_apns_env:
+    name: Apples push-miljö
+    description: >-
+      Lämna tomt för byggen från App Store och TestFlight. Bara
+      utvecklingsbyggen installerade från Xcode behöver sandbox.
+  local_player_id:
+    name: Spelare att hoppa över
+    description: >-
+      Spelar-ID för iPhonens egen Music Assistant-spelare. Den startar aldrig en
+      session på sin egen låsskärm. Valfritt.
+network:
+  8090/tcp: Tokenregistrering och väckningsalarm för Mobile MA-appen, statussida (bara i det lokala nätverket)
