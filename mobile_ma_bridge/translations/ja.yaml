@@ -1,0 +1,22 @@
+configuration:
+  ma_url:
+    name: Music AssistantのURL
+    description: >-
+      このアドオンから見たMusic Assistantサーバのアドレスです(例: http://192.168.1.10:8095)。1つのブリッジが対応するサーバは1つだけです。
+  ma_token:
+    name: Music Assistantのトークン
+    description: >-
+      Music Assistantの設定で作成した、有効期間の長いアクセストークンです。アラームを使うには、管理者またはサービスアカウントのトークンが必要です。
+  log_level:
+    name: ログレベル
+    description: debugは、問題の原因を調べるときだけ使用してください。
+  relay_apns_env:
+    name: Appleプッシュ通知の環境
+    description: >-
+      App StoreおよびTestFlightのビルドでは、空のままにしてください。sandboxが必要なのは、Xcodeからインストールした開発用ビルドだけです。
+  local_player_id:
+    name: 除外するプレーヤー
+    description: >-
+      iPhone自体のMusic AssistantプレーヤーのIDです。このプレーヤーは、同じiPhoneのロック画面でセッションを開始しません。省略できます。
+network:
+  8090/tcp: Mobile MAアプリのトークン登録とアラーム、状況ページ(ホームネットワーク内のみ)

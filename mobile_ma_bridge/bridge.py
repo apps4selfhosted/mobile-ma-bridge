@@ -52,7 +52,7 @@ import panel
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.6.0"
+BRIDGE_VERSION = "0.6.1"
 # Über die Seitenleiste von Home Assistant kommt jede Anfrage von dieser festen
 # Adresse im internen Netz, und Home Assistant hat die Anmeldung geprüft. Port
 # 8090 im Heimnetz hat keine eigene Anmeldung — dort gibt es keine Tasten.

@@ -38,7 +38,8 @@ APP_STORE = "https://apps.apple.com/app/mobile-ma/id6761258120?pt=128697224&ct={
 GUIDE = "https://www.mobile-ma.app/{lang}/remote-session/"
 SITE = "https://www.mobile-ma.app/{lang}/"
 # Die Landingpage gibt es in jeder Sprache der App (#1238); Pfade klein geschrieben.
-SITE_LANGUAGES = {lang: lang.lower() for lang in LANGUAGES}
+# Japanisch (#1239) noch nicht: bis dahin führen die Links auf die englische Fassung.
+SITE_LANGUAGES = {lang: lang.lower() for lang in LANGUAGES if lang != "ja"}
 # App-Store-Plaketten, die als Datei vorliegen; sonst die englische.
 BADGES = ("de", "en")
 

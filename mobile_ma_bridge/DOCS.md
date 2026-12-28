@@ -121,8 +121,8 @@ add-on's data folder. There is nothing to copy by hand.
   Auto, which follows your device) and the language of your profile. On port
   8090 it follows the light or dark mode and the language of your browser. It
   speaks every language of the app: English, German, Spanish, French, Czech,
-  Italian, Dutch, Polish, Portuguese (Brazil and Portugal), Swedish, Danish and
-  Arabic; other languages show English.
+  Italian, Dutch, Polish, Portuguese (Brazil and Portugal), Swedish, Danish,
+  Arabic and Japanese; other languages show English.
 
 ## Alarms
 
