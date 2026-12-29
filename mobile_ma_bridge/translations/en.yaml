@@ -17,6 +17,10 @@ configuration:
     description: >-
       Leave empty for App Store and TestFlight builds. Only development builds
       installed from Xcode need sandbox.
+  ha_person:
+    name: Your person in Home Assistant
+    description: >-
+      Name or ID of your person in Home Assistant, for example Alex or person.alex. While you are not at home, the bridge closes the cards on your iPhone and opens no new ones. Leave empty to switch this off.
   local_player_id:
     name: Player to ignore
     description: >-

@@ -14,6 +14,10 @@ configuration:
     name: Appleプッシュ通知の環境
     description: >-
       App StoreおよびTestFlightのビルドでは、空のままにしてください。sandboxが必要なのは、Xcodeからインストールした開発用ビルドだけです。
+  ha_person:
+    name: Home Assistantでの自分の「人物」
+    description: >-
+      Home Assistantに登録されている自分の「人物」の名前またはIDです(例: Alex、person.alex)。外出中は、ブリッジがiPhoneのカードを閉じ、新しいカードを開きません。空のままにすると、この機能はオフになります。
   local_player_id:
     name: 除外するプレーヤー
     description: >-

@@ -17,6 +17,10 @@ configuration:
     description: >-
       اتركه فارغًا لإصدارات App Store وTestFlight. إصدارات التطوير المثبتة من
       Xcode وحدها تحتاج إلى sandbox.
+  ha_person:
+    name: الشخص الخاص بك في Home Assistant
+    description: >-
+      اسم الشخص الخاص بك في Home Assistant أو معرّفه، مثل Alex أو person.alex. عندما تكون خارج المنزل يغلق الجسر البطاقات على iPhone ولا يفتح بطاقات جديدة. اتركه فارغًا لإيقاف ذلك.
   local_player_id:
     name: المشغّل المستثنى
     description: >-

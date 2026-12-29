@@ -18,6 +18,10 @@ configuration:
     description: >-
       Lämna tomt för byggen från App Store och TestFlight. Bara
       utvecklingsbyggen installerade från Xcode behöver sandbox.
+  ha_person:
+    name: Din person i Home Assistant
+    description: >-
+      Namn eller ID för din person i Home Assistant, till exempel Alex eller person.alex. När du inte är hemma stänger bryggan korten på din iPhone och öppnar inga nya. Lämna tomt för att stänga av.
   local_player_id:
     name: Spelare att hoppa över
     description: >-

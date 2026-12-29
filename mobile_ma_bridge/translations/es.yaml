@@ -19,6 +19,10 @@ configuration:
     description: >-
       Déjalo vacío para las compilaciones del App Store y de TestFlight. Solo
       las compilaciones de desarrollo instaladas desde Xcode necesitan sandbox.
+  ha_person:
+    name: Tu persona en Home Assistant
+    description: >-
+      Nombre o ID de tu persona en Home Assistant, por ejemplo Alex o person.alex. Cuando no estás en casa, el puente cierra las tarjetas en tu iPhone y no abre otras nuevas. Déjalo vacío para desactivarlo.
   local_player_id:
     name: Reproductor que se ignora
     description: >-

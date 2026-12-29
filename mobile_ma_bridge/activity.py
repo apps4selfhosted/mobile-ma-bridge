@@ -27,10 +27,14 @@ import logging
 import time
 from dataclasses import dataclass
 
+from lifetime import CARD_ANSWER, PAUSE_GRACE, STOP_GRACE, end_reason, is_stopped, opened_at, silence_over
+
 log = logging.getLogger("bridge.activity")
 
 ATTRIBUTES_TYPE = "MANowPlayingActivityAttributes"
-PAUSE_GRACE = 15 * 60
+# So lange muss ein Player still gewesen sein, damit eine weggewischte Karte
+# beim nächsten Start wiederkommt.
+NEW_SECTION = 15 * 60
 MAX_CARDS = 3
 # So lange zählt eine geöffnete Karte ohne Update-Token als vorhanden. iOS gibt
 # das Token erst nach „Erlauben" auf dem Sperrbildschirm heraus.
@@ -180,6 +184,7 @@ class Card:
     last: dict | None = None
     last_at: float = 0.0
     paused_since: float | None = None
+    held: bool = False      # in dieser Stille nicht durchgehend gestoppt (`lifetime`)
 
 
 class LiveActivity:
@@ -189,6 +194,7 @@ class LiveActivity:
         self.start_token = ""                       # Push-to-Start der App
         self.cards: dict[str, Card] = {}            # Update-Token → Karte
         self.started: dict[str, float] = {}         # Player → in diesem Abschnitt geöffnet um
+        self.pushed: set[str] = set()               # davon per Push geöffnet, Token steht noch aus
         self.local_player_id = ""                   # das iPhone selbst: hat die Systemkarte
         self.idle_since: dict[str, float] = {}
         self.playing_since: dict[str, float] = {}
@@ -199,7 +205,9 @@ class LiveActivity:
     # -- Persistenz
     def dump(self) -> dict:
         return {"start_token": self.start_token, "local_player_id": self.local_player_id, "started": self.started,
-                "cards": [{"token": c.token, "player_id": c.player_id, "started_at": c.started_at}
+                "pushed": sorted(self.pushed),
+                "cards": [{"token": c.token, "player_id": c.player_id, "started_at": c.started_at,
+                           "paused_since": c.paused_since, "held": c.held}
                           for c in self.cards.values()]}
 
     def load(self, data: dict) -> None:
@@ -208,10 +216,20 @@ class LiveActivity:
         started, cards = data.get("started"), data.get("cards")
         if cards is None and data.get("token"):     # Stand bis 0.3.x: genau eine Karte
             cards = [data]
-        self.cards = {c["token"]: Card(c["token"], str(c.get("player_id") or ""), float(c.get("started_at") or 0))
+        self.cards = {c["token"]: Card(c["token"], str(c.get("player_id") or ""), float(c.get("started_at") or 0),
+                                       paused_since=c.get("paused_since"), held=bool(c.get("held")))
                       for c in cards or [] if c.get("token")}
         self.started = {k: float(v) for k, v in started.items()} if isinstance(started, dict) else \
             {c.player_id: c.started_at for c in self.cards.values()}
+
+        self.pushed = {str(i) for i in data.get("pushed") or []}
+
+    def opened_at(self, player_id: str) -> float:
+        """Eine Karte, die die Brücke geöffnet hat, ist so alt wie ihr Push, auch
+        wenn die App das Token erst später meldet (iOS wartet auf „Erlauben“)."""
+        sent = self.started.get(player_id) if player_id in self.pushed else None
+        self.pushed.discard(player_id)
+        return opened_at(sent, CARD_ANSWER, time.time())
 
     def card_for(self, player_id: str) -> Card | None:
         return next((c for c in self.cards.values() if c.player_id == player_id), None)
@@ -242,8 +260,12 @@ class LiveActivity:
             except Exception:
                 log.exception("Live-Aktivität")
 
+    @property
+    def local_ids(self) -> set[str]:
+        return {self.local_player_id, self.bridge.local_player_id} - {""}
+
     def candidates(self) -> list[dict]:
-        excluded = {self.local_player_id, self.bridge.local_player_id} - {""}
+        excluded = self.local_ids
         return [p for p in self.bridge.players.values()
                 if p.get("state") == "playing" and self.is_visible(p) and p["player_id"] not in excluded
                 and p.get("active_source") in (None, "", p["player_id"])]
@@ -254,12 +276,19 @@ class LiveActivity:
         return content_state(player, queue, attrs, now, getattr(self.bridge, "favorites", None)), attrs
 
     async def step(self, now: float) -> None:
-        if not self.bridge.server_id or not self.bridge.players or not (self.start_token or self.cards):
+        if not (self.start_token or self.cards):
             return
+        offline, away = self.bridge.offline_since, self.bridge.presence.away_since(now)
         for card in list(self.cards.values()):
-            if card.token in self.cards:
+            if card.token not in self.cards:
+                continue
+            if reason := end_reason(offline, away, card.started_at, card.player_id in self.local_ids, now):
+                await self.end(card, reason)
+            elif offline is None:
                 await self.keep(card, now)
-        await self.open(self.candidates(), now)
+        # Ohne Verbindung ist der Stand der Player von gestern: nichts öffnen.
+        if offline is None:
+            await self.open(self.candidates(), now, may_start=self.bridge.presence.may_open(now))
 
     async def keep(self, card: Card, now: float) -> None:
         player = self.bridge.players.get(card.player_id)
@@ -274,14 +303,20 @@ class LiveActivity:
             # Player weg oder leere Warteschlange: letzter Stand, angehalten.
             state = {k: v for k, v in card.last.items() if k not in _TIMELINE} | {"isPlaying": False}
         if state and state["isPlaying"]:
-            card.paused_since = None
+            if card.paused_since is not None:
+                card.paused_since, card.held = None, False
+                self.bridge.save_state()
             if card.started_at and now - card.started_at > MAX_AGE and self.start_token:
                 await self.end(card, "Höchstdauer")
                 return
         else:
-            card.paused_since = card.paused_since or now
-            if now - card.paused_since > PAUSE_GRACE:
-                await self.end(card, "Pause")
+            held = card.held or not is_stopped(player, self.bridge.queues.get(card.player_id))
+            if card.paused_since is None or held != card.held:
+                card.paused_since, card.held = card.paused_since or now, held
+                self.bridge.save_state()    # die Frist übersteht einen Neustart
+                self.wake_in(card.paused_since + (PAUSE_GRACE if held else STOP_GRACE) + 1 - now)
+            if silence_over(card.paused_since, card.held, now):
+                await self.end(card, "Pause" if card.held else "gestoppt")
                 return
         if state is None:
             return
@@ -304,23 +339,26 @@ class LiveActivity:
             return
         card.last, card.last_at = state, now
 
-    async def open(self, playing: list[dict], now: float) -> None:
+    def wake_in(self, seconds: float) -> None:
+        asyncio.get_running_loop().call_later(max(0.0, seconds), self.wake)
+
+    async def open(self, playing: list[dict], now: float, may_start: bool = True) -> None:
         ids = [p["player_id"] for p in playing]
         self.playing_since = {i: self.playing_since.get(i, now) for i in ids}
         # Ein neuer Abschnitt beginnt, wenn der Player lange genug still war.
         self.idle_since = {i: self.idle_since.get(i, now) for i in self.started if i not in ids}
-        over = [i for i, since in self.idle_since.items() if now - since > PAUSE_GRACE and not self.card_for(i)]
+        over = [i for i, since in self.idle_since.items() if now - since > NEW_SECTION and not self.card_for(i)]
         for i in over:
             del self.started[i]
         if over:
             self.bridge.save_state()
-        if not self.start_token:
+        if not self.start_token or not may_start:
             return
         waiting = [p for p in playing if p["player_id"] not in self.started and not self.card_for(p["player_id"])]
         for player in sorted(waiting, key=lambda p: self.playing_since[p["player_id"]]):
             pid = player["player_id"]
             if now - self.playing_since[pid] < START_DELAY:
-                asyncio.get_running_loop().call_later(START_DELAY, self.wake)
+                self.wake_in(START_DELAY)
                 continue
             state, attrs = self.state_for(player, now)
             if state is None or not await self.make_room(now):
@@ -328,6 +366,7 @@ class LiveActivity:
             devices = await self.push("start", state, await self.thumb(attrs), now, player=player)
             if devices:
                 self.started[pid] = now
+                self.pushed.add(pid)
                 self.bridge.save_state()
 
     async def make_room(self, now: float) -> bool:
@@ -468,7 +507,7 @@ class LiveActivity:
         if card:
             if player_id and player_id != card.player_id:
                 # Die App zeigt auf dieser Karte jetzt einen anderen Player.
-                card.player_id, card.last, card.paused_since = player_id, None, None
+                card.player_id, card.last, card.paused_since, card.held = player_id, None, None, False
                 self.started[player_id] = time.time()
             return 200
         status = await self.bridge.register_token("live_activity", token)
@@ -476,7 +515,7 @@ class LiveActivity:
             old = self.card_for(player_id)
             # Hat Apple nur das Token gewechselt, läuft dieselbe Karte weiter und
             # ihr Alter zählt weiter; sonst ist sie eben erst geöffnet.
-            self.cards[token] = Card(token, player_id, old.started_at if old else time.time())
+            self.cards[token] = Card(token, player_id, old.started_at if old else self.opened_at(player_id))
             self.started[player_id] = time.time()
             if old:
                 self.cards.pop(old.token, None)

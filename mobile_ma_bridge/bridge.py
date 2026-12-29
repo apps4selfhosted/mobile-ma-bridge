@@ -20,8 +20,8 @@ Ablauf:
      Attribute der Sitzung (dieselben Felder wie `MARemoteSessionAttributes`).
   3. Sichtbare Änderungen (Titel, Zustand, Dauer, Geräte) gehen als `update`
      an den Relay; ohne laufende Sitzung startet ein spielender Player per
-     `start` eine neue (Push-to-Start). Pausiert der Player länger als
-     15 Minuten, endet die Sitzung (`end`).
+     `start` eine neue (Push-to-Start). Wann eine Sitzung endet (`end`),
+     steht in lifetime.py.
 
 Abhängigkeiten: websockets, aiohttp (siehe requirements.txt).
 """
@@ -48,11 +48,13 @@ from aiohttp import web
 
 import activity
 import alarms
+import lifetime
 import panel
+import presence
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.6.1"
+BRIDGE_VERSION = "0.7.0"
 # Über die Seitenleiste von Home Assistant kommt jede Anfrage von dieser festen
 # Adresse im internen Netz, und Home Assistant hat die Anmeldung geprüft. Port
 # 8090 im Heimnetz hat keine eigene Anmeldung — dort gibt es keine Tasten.
@@ -94,11 +96,15 @@ CHANNEL_SECRET = setting("CHANNEL_SECRET")
 RELAY_APP = setting("RELAY_APP", "mobilema")
 RELAY_APNS_ENV = setting("RELAY_APNS_ENV")  # "" = Standard des Relays
 LOCAL_PLAYER_ID = setting("LOCAL_PLAYER_ID")
+# Anwesenheit: Als Home-Assistant-App kommt das Token vom Supervisor.
+HA_PERSON = setting("HA_PERSON")
+HA_URL = os.environ.get("HA_URL", "").strip() or (presence.SUPERVISOR_URL if os.environ.get("SUPERVISOR_TOKEN") else "")
+HA_TOKEN = os.environ.get("HA_TOKEN", "").strip() or os.environ.get("SUPERVISOR_TOKEN", "")
 BRIDGE_LISTEN = setting("BRIDGE_LISTEN", "0.0.0.0:8090")
 STATE_PATH = Path(setting("STATE_PATH", "/data/state.json"))
 ALARMS_PATH = Path(setting("ALARMS_PATH", str(STATE_PATH.with_name("alarms.json"))))
 LOG_LEVEL = setting("LOG_LEVEL", "INFO").upper()
-PAUSE_GRACE = 15 * 60
+RECENT_SECONDS = 15 * 60  # Statusseite: so lange bleibt stehen, was eben noch lief
 ELAPSED_TOLERANCE = 30.0  # Zeitticks erst ab so vielen Sekunden Abweichung pushen
 # Apple stellt Pushes verzögert zu, und jeder unnötige kostet Zustellbudget
 # (28.11.2026: drei bis vier Pushes für EINEN Start, weil der Server beim
@@ -374,6 +380,8 @@ class Bridge:
         # Zustand aus MA geladen (`load_state_from_ma` fertig) und Rolle des
         # Brückennutzers laut `auth/me` (None = unbekannt, #361).
         self.loaded = False
+        # Seit wann kein Zustand aus MA vorliegt; None = verbunden und geladen.
+        self.offline_since: float | None = time.time()
         self.bridge_role: str | None = None
         self.ma_url = MA_URL
         # #1214: SHA-256 des Gerätegeheimnisses, das zuerst kam (TOFU). Nie das
@@ -390,6 +398,11 @@ class Bridge:
         self.start_token = ""
         self.last_sent: dict[str, dict] = {}
         self.paused_since: dict[str, float] = {}
+        self.held: set[str] = set()      # wie `activity.Card.held`, je Sitzung
+        self.presence = presence.Presence(HA_PERSON, HA_URL, HA_TOKEN, self.schedule_publish, self.save_state)
+        self.session_check = asyncio.Event()     # weckt `watch`
+        # Zuletzt per Push gestartete Fernsitzung, deren Token noch aussteht.
+        self.session_pushed: tuple[str, float] | None = None
         self.http: aiohttp.ClientSession | None = None
         self.publish_task: asyncio.Task | None = None
         self.ws = None
@@ -425,6 +438,9 @@ class Bridge:
             self.start_token = str(data.get("start_token") or "")
             self.stored_channel = data.get("channel") or {}
             self.activity.load(data.get("activity") or {})
+            self.paused_since = {k: float(v) for k, v in (data.get("paused_since") or {}).items() if k in self.sessions}
+            self.held = {k for k in data.get("held") or [] if k in self.paused_since}
+            self.presence.load(data.get("not_home_since"))
             owner = data.get("owner")
             self.owner = owner if isinstance(owner, str) and len(owner) == 64 else ""
         except Exception:
@@ -453,7 +469,8 @@ class Bridge:
             tmp = STATE_PATH.with_suffix(".tmp")
             tmp.write_text(json.dumps({"sessions": self.sessions, "start_token": self.start_token,
                                        "channel": self.stored_channel, "activity": self.activity.dump(),
-                                       "owner": self.owner}))
+                                       "paused_since": self.paused_since, "held": sorted(self.held),
+                                       "not_home_since": self.presence.not_home_since, "owner": self.owner}))
             os.chmod(tmp, 0o600)  # enthält das Kanal-Secret und Push-Token
             os.replace(tmp, STATE_PATH)
             return True
@@ -511,7 +528,8 @@ class Bridge:
             status = await self.relay_register(kind, token)
         return status
 
-    async def relay_session(self, event: str, attributes: dict) -> None:
+    async def relay_session(self, event: str, attributes: dict) -> bool:
+        """False, wenn der Relay nicht erreichbar war und es sich lohnt, es noch einmal zu versuchen."""
         body = {"channel_secret": self.channel_secret, "event": event, "attributes": without_nulls(attributes)}
         try:
             async with self.http.post(f"{RELAY_URL}/v1/session/{self.channel_id}", json=body) as r:
@@ -520,8 +538,10 @@ class Bridge:
                          attributes.get("isPlaying"), r.status, text.strip()[:120])
                 if r.status == 404 and (self.sessions or self.start_token):
                     self.channel_gone()
+                return r.status < 500 and r.status != 429
         except Exception as e:
             log.warning("push %s fehlgeschlagen: %s", event, e)
+            return False
 
     def channel_gone(self) -> None:
         """Der Relay räumt Kanäle ohne Gerät ab (abgelaufene Token, Neustart).
@@ -569,10 +589,83 @@ class Bridge:
         except Exception:
             log.exception("publish fehlgeschlagen")
 
+    # -- Ende der Fernsitzung
+    async def end_sessions(self, now: float) -> bool:
+        """Beendet, was nicht mehr stehen soll (Regeln: lifetime.py). Nur aus
+        `watch`, damit nie zwei Läufe dieselbe Sitzung beenden."""
+        ended = False
+        for sid, info in list(self.sessions.items()):
+            pid = info.get("player_id", "")
+            reason = lifetime.end_reason(self.offline_since, self.presence.away_since(now), float(info.get("at") or 0),
+                                         pid in self.activity.local_ids, now)
+            if reason is None and self.offline_since is None and sid == self.session_id:
+                reason = self.silence(sid, pid, now)
+            if reason is None:
+                continue
+            log.info("Sitzung beenden: %s", reason)
+            if not await self.relay_session("end", {"id": sid}):
+                continue        # beim nächsten Takt noch einmal
+            if self.sessions.get(sid) is not info:
+                continue        # inzwischen neu angemeldet
+            ended = True
+            self.sessions.pop(sid)
+            self.last_sent.pop(sid, None)
+            # Sonst käme die Sitzung bei demselben Titel nicht wieder.
+            self.last_sent.pop("start", None)
+            self.paused_since.pop(sid, None)
+            self.held.discard(sid)
+            self.save_state()
+        return ended
+
+    def session_opened_at(self, before: dict, pid: str) -> float:
+        """Neues Token derselben Sitzung oder Antwort auf den eigenen Start-Push:
+        Der Beginn liegt früher als diese Meldung."""
+        now, pushed, self.session_pushed = time.time(), self.session_pushed, None
+        if before.get("player_id") == pid and before.get("at"):
+            return float(before["at"])
+        return lifetime.opened_at(pushed[1] if pushed and pushed[0] == pid else None, lifetime.SESSION_ANSWER, now)
+
+    def silence(self, sid: str, pid: str, now: float) -> str | None:
+        player, queue = self.players.get(pid), self.queues.get(pid)
+        # Wie bei der Karte: Spielt der Player etwas ohne Titel (TV-Ton), steht
+        # die Sitzung auf „angehalten“ und zählt als still.
+        attrs = attributes_for(sid, player, queue, self.players) if player else None
+        if attrs and attrs.get("isPlaying"):
+            if self.paused_since.pop(sid, None) is not None:
+                self.held.discard(sid)
+                self.save_state()
+            return None
+        held = sid in self.held or not lifetime.is_stopped(player, queue)
+        if sid not in self.paused_since or held != (sid in self.held):
+            self.paused_since.setdefault(sid, now)
+            if held:
+                self.held.add(sid)
+            self.save_state()
+        if lifetime.silence_over(self.paused_since[sid], held, now):
+            return "Pause" if held else "gestoppt"
+        return None
+
+    async def watch(self) -> None:
+        """Fristen laufen auch ab, wenn Music Assistant schweigt oder weg ist."""
+        while True:
+            try:
+                await asyncio.wait_for(self.session_check.wait(), activity.TICK)
+            except asyncio.TimeoutError:
+                pass
+            self.session_check.clear()
+            try:
+                if await self.end_sessions(time.time()):
+                    self.schedule_publish()     # vielleicht spielt ein anderer Player
+            except Exception:
+                log.exception("Sitzungsende")
+
     async def publish(self) -> None:
         if not self.server_id:
             return
         now = time.time()
+        self.session_check.set()
+        if self.offline_since is not None:
+            return      # der Stand der Player ist veraltet
         # Laufende Sitzungen (Update-Token bekannt) aktuell halten.
         for sid, info in list(self.sessions.items()):
             if sid != self.session_id:
@@ -588,17 +681,6 @@ class Bridge:
                     continue
                 attrs = dict(self.last_sent[sid])
                 attrs["isPlaying"] = False
-            if not attrs["isPlaying"]:
-                since = self.paused_since.setdefault(sid, now)
-                if now - since > PAUSE_GRACE:
-                    await self.relay_session("end", {"id": sid})
-                    self.sessions.pop(sid, None)
-                    self.last_sent.pop(sid, None)
-                    self.paused_since.pop(sid, None)
-                    self.save_state()
-                    continue
-            else:
-                self.paused_since.pop(sid, None)
             art = change_kind(self.last_sent.get(sid), attrs)
             if art == "position" and now - self.last_push_at.get(sid, 0) < POSITION_MIN_INTERVAL:
                 # Zu dicht am letzten Push: später noch einmal ansehen, falls
@@ -612,7 +694,7 @@ class Bridge:
         # Push-to-Start: keine laufende Sitzung, aber ein fremder Player spielt.
         # Nur bei SICHTBARER Änderung (Titel, Zustand, …) — Position und
         # Zeitstempel ändern sich mit jedem Stand.
-        if self.start_token and self.session_id not in self.sessions:
+        if self.start_token and self.session_id not in self.sessions and self.presence.may_open(now):
             playing = [p for p in self.players.values()
                        if p.get("state") == "playing" and is_visible(p) and p["player_id"] != LOCAL_PLAYER_ID
                        and (p.get("active_source") in (None, "", p["player_id"]))]
@@ -623,7 +705,8 @@ class Bridge:
                 if attrs is None:
                     log.info("publish: %s spielt, aber keine Attribute (queue bekannt=%s)", p.get("name"), p["player_id"] in self.queues)
                 elif visibly_changed(self.last_sent.get("start"), attrs):
-                    await self.relay_session("start", attrs)
+                    if await self.relay_session("start", attrs):
+                        self.session_pushed = (p["player_id"], now)
                     self.last_sent["start"] = attrs
 
     # -- MA
@@ -648,6 +731,7 @@ class Bridge:
                 log.warning("MA-Verbindung: %s — neuer Versuch in %ss", e, delay)
             self.ws = None
             self.loaded = False
+            self.offline_since = self.offline_since or time.time()
             for answer, _ in self.waiting.values():
                 if not answer.done():
                     answer.set_exception(ConnectionError("Verbindung getrennt"))
@@ -730,6 +814,7 @@ class Bridge:
                     log.debug("queue %s: %s", p["player_id"], e)
         log.info("Zustand: %d Player, %d Queues", len(self.players), len(self.queues))
         self.loaded = True
+        self.offline_since = None
         # #1204: Nach dem (Wieder-)Verbinden gilt der Stand des Servers neu.
         self.favorites.clear()
         self.favorite_missed.clear()
@@ -1059,8 +1144,12 @@ class Bridge:
             if status != 204:
                 return web.json_response({"error": f"Relay {status}"}, status=502)
             # `sessions` neu lesen: ein voller Kanal wurde eben ersetzt.
-            abgeloest = (self.sessions.get(sid) or {}).get("token")
-            self.sessions[sid] = {"player_id": pid, "token": token}
+            vorher = self.sessions.get(sid) or {}
+            abgeloest = vorher.get("token")
+            if vorher.get("player_id") != pid:
+                self.paused_since.pop(sid, None)    # anderer Player, neue Frist
+                self.held.discard(sid)
+            self.sessions[sid] = {"player_id": pid, "token": token, "at": self.session_opened_at(vorher, pid)}
             if abgeloest and abgeloest != token:
                 await self.relay_unregister("nowplaying", abgeloest)
             # Kein erzwungener Push mehr nach der Anmeldung: Die App startet die
@@ -1142,7 +1231,7 @@ class Bridge:
         for player in playing:
             self.recent[player["player_id"]] = now
         self.recent = {i: at for i, at in self.recent.items()
-                       if now - at < activity.PAUSE_GRACE and i in self.players}
+                       if now - at < RECENT_SECONDS and i in self.players}
         playing = [p for i in self.recent if (p := self.players[i]) in playing or own(p)]
 
         async def entry(player: dict) -> dict | None:
@@ -1225,6 +1314,8 @@ class Bridge:
                   "server_version": self.server_version, "players": len(self.players),
                   "sessions": len(self.sessions), "start": bool(self.start_token),
                   "alarms": self.alarms.summary(now),
+                  # Wer zu Hause ist, geht das offene Heimnetz nichts an.
+                  "presence": self.presence.status(now) if controls else None,
                   # Weckzeiten nur über Home Assistant, nie am offenen Port (#361).
                   "alarm_list": [self.alarms.shown(a, now) | {"player_shown": self.player_label(a)}
                                  for a in self.alarms.alarms] if controls else None,
@@ -1281,11 +1372,15 @@ async def main() -> None:
              panel.APP_STORE.format(ct="HA-Bridge-log"))
     cards = asyncio.create_task(bridge.activity.run())  # Referenz halten
     clock = asyncio.create_task(bridge.alarms.run())     # Wecker (#361)
+    bridge.presence.http = bridge.http
+    others = [asyncio.create_task(bridge.watch()), asyncio.create_task(bridge.presence.run())]
     try:
         await bridge.ma_loop()
     finally:
         cards.cancel()
         clock.cancel()
+        for task in others:
+            task.cancel()
 
 
 if __name__ == "__main__":

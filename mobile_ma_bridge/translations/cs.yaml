@@ -17,6 +17,10 @@ configuration:
     description: >-
       Pro buildy z App Storu a TestFlightu nech prázdné. sandbox potřebují jen
       vývojové buildy nainstalované z Xcode.
+  ha_person:
+    name: Tvoje osoba v Home Assistantu
+    description: >-
+      Jméno nebo ID tvé osoby v Home Assistantu, například Alex nebo person.alex. Když nejsi doma, můstek zavře karty na tvém iPhonu a neotevře nové. Prázdné pole funkci vypne.
   local_player_id:
     name: Vynechaný přehrávač
     description: >-

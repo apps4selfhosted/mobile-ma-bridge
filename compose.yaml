@@ -22,6 +22,11 @@ services:
       # Long-lived access token from the Music Assistant settings.
       MA_TOKEN: ${MA_TOKEN:?Set MA_TOKEN in .env}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Optional: close the cards while you are not at home. Needs Home
+      # Assistant; HA_PERSON is a name or an ID such as person.alex.
+      HA_URL: ${HA_URL:-}
+      HA_TOKEN: ${HA_TOKEN:-}
+      HA_PERSON: ${HA_PERSON:-}
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:

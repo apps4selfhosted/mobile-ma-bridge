@@ -19,6 +19,10 @@ configuration:
     description: >-
       Leeg laten voor builds uit de App Store en TestFlight. Alleen
       ontwikkelbuilds die vanuit Xcode zijn geïnstalleerd hebben sandbox nodig.
+  ha_person:
+    name: Jouw persoon in Home Assistant
+    description: >-
+      Naam of ID van jouw persoon in Home Assistant, bijvoorbeeld Alex of person.alex. Als je niet thuis bent, sluit de bridge de kaarten op je iPhone en opent geen nieuwe. Laat leeg om dit uit te zetten.
   local_player_id:
     name: Speler om over te slaan
     description: >-

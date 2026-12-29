@@ -17,6 +17,10 @@ configuration:
     description: >-
       Zostaw puste dla kompilacji z App Store i TestFlight. Tylko kompilacje
       deweloperskie zainstalowane z Xcode potrzebują sandbox.
+  ha_person:
+    name: Twoja osoba w Home Assistant
+    description: >-
+      Nazwa lub identyfikator twojej osoby w Home Assistant, na przykład Alex lub person.alex. Gdy nie ma cię w domu, mostek zamyka karty na iPhonie i nie otwiera nowych. Puste pole wyłącza tę funkcję.
   local_player_id:
     name: Pomijany odtwarzacz
     description: >-

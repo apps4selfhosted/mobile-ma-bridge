@@ -1,5 +1,5 @@
 name: Mobile MA Bridge
-version: "0.6.1"
+version: "0.7.0"
 slug: mobile_ma_bridge
 url: https://github.com/apps4selfhosted/mobile-ma-bridge
 description: >-
@@ -11,6 +11,7 @@ arch:
   - amd64
 init: false
 startup: application
+homeassistant_api: true
 ingress: true
 ingress_port: 8090
 panel_icon: mdi:cellphone-sound
@@ -30,4 +31,5 @@ schema:
   ma_token: password
   log_level: list(debug|info|warning|error)
   relay_apns_env: list(production|sandbox)?
+  ha_person: str?
   local_player_id: str?

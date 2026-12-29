@@ -90,12 +90,28 @@ add-on's data folder. There is nothing to copy by hand.
   again.
 - **The Live Activity** is Mobile MA's own card on the Lock Screen and in the
   Dynamic Island. With Mobile MA 5.1 the bridge opens one for every player that
-  starts, up to three at once, updates it, and closes it 15 minutes after that
-  player stops. A group is one card. A fourth player takes the place of the card
-  that has been paused longest.
-  Swipe it away and it stays away until playback has paused for 15 minutes. It
+  starts, up to three at once, updates it, and closes it about one minute after
+  that player stops or five minutes after it is paused. The Remote Session on
+  the Lock Screen follows the same times. A group is one card. A fourth player
+  takes the place of the card that has been paused longest.
+  Swipe it away while music is playing and it stays away until that player has
+  been quiet for 15 minutes. If you swipe it away while the player is paused or
+  stopped, a new card can open the next time it plays. It
   does not appear for playback on the iPhone itself. Switch it off in
   Mobile MA › Settings › Playback.
+- **No connection, no card.** If the bridge loses Music Assistant for more than
+  two minutes, it closes the cards instead of showing an old state. They come
+  back when the connection is back and music is playing.
+- **Not at home, no card.** In the **Configuration** tab, switch on **Show
+  unused optional configuration options** and enter your person under **Your
+  person in Home Assistant**. When Home Assistant reports that you are not
+  at home, the bridge closes the cards about a minute later and opens no new
+  ones until you are back. How soon that happens after you leave depends on how
+  quickly Home Assistant notices. The bridge never contacts your iPhone for
+  this, so it costs no battery. If Home Assistant does not answer or does not
+  know where you are, the last known answer counts for 30 minutes. After that
+  the bridge behaves as if you were at home. With Docker, set `HA_URL`, `HA_TOKEN` and `HA_PERSON`.
+  Without Home Assistant, a card stays while music is playing at home.
 - **Tap “Allow” on the first two cards.** iOS asks on the Lock Screen whether
   Mobile MA may show Live Activities: “Allow” the first time, “Always Allow”
   the second time. Until you answer, iOS keeps the card as it was opened and
@@ -176,6 +192,16 @@ push token of your device together with the bridge's channel id.
 
 Your Music Assistant token never leaves the bridge.
 
+If you enter a person, the bridge reads that person's state (at home, not at
+home) from your Home Assistant every 30 seconds and sends it nowhere. While you
+are away, it stores the time you left in its own state file, so that a restart
+does not open cards. The file never contains where you are. The status page
+shows it only when opened from Home Assistant. The bridge's log notes when you
+leave and come back, so check the log before you share it. To find the person,
+the bridge reads the list of entities when it starts. If the person is not
+found or was renamed, it reads the list again every five minutes, and the log
+lists the IDs of the persons in your Home Assistant.
+
 For alarms, the app sends its Music Assistant sign-in with each request. The
 bridge only passes it to your own Music Assistant server to check who is
 asking, keeps the result for five minutes in memory (a rejected sign-in for
@@ -193,6 +219,8 @@ secret, the bridge only stores a fingerprint (a SHA-256 hash) in
 | `MA-Verbindung: … neuer Versuch` | Server not reachable, or the token was rejected. |
 | `relay register … → 400` | The push relay did not accept the registration. |
 | `Karte start … → 202, Geräte 1` | The Live Activity was opened. `Geräte 0` means no device is registered for it. `Karte update` and `Karte end` follow; `player=` says which card. |
+| `Karte beenden: …` | The bridge closes a card and says why: `gestoppt` (stopped), `Pause` (paused), `nicht zu Hause` (not at home), `keine Verbindung zu Music Assistant` (no connection). |
+| `Person … nicht (eindeutig) gefunden` | The person in the configuration does not exist or the name fits several. The line lists the ones that exist. |
 | `push update … → 202` | A push was handed to the relay. |
 | `Relay kennt den Kanal nicht mehr` | The relay dropped the channel; open Mobile MA once so it registers again. |
 | `Brückennutzer: Rolle …` | The role of the bridge's Music Assistant user. Alarms need `admin` or `service`. |

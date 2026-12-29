@@ -253,9 +253,19 @@ def facts(t: dict, status: dict) -> str:
       <dt>{e(t["ma"])}</dt><dd>{ma}</dd>
       <dt>{e(t["players"])}</dt><dd>{int(status.get("players") or 0)}</dd>
       <dt>{e(t["sessions"])}</dt><dd>{int(status.get("sessions") or 0)}</dd>
-      <dt>{e(t["start"])}</dt><dd>{e(start)}</dd>{alarm_line(t, status)}
+      <dt>{e(t["start"])}</dt><dd>{e(start)}</dd>{presence_line(t, status)}{alarm_line(t, status)}
     </dl>
     {hint}"""
+
+
+def presence_line(t: dict, status: dict) -> str:
+    """Zeile „Anwesenheit“, nur über Home Assistant und nur mit eingestellter Person."""
+    who = status.get("presence")
+    if not who:
+        return ""
+    mark = ' class="bad"' if who["state"] in ("not_found", "unreachable") else ""
+    return (f'\n      <dt>{html.escape(t["presence"])}</dt><dd>{html.escape(who["name"])}: '
+            f'<span{mark}>{html.escape(t["presence_states"][who["state"]])}</span></dd>')
 
 
 def alarm_line(t: dict, status: dict) -> str:

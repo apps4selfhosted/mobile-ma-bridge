@@ -17,6 +17,10 @@ configuration:
     description: >-
       Für Builds aus App Store und TestFlight leer lassen. Nur aus Xcode
       installierte Entwicklungs-Builds brauchen sandbox.
+  ha_person:
+    name: Deine Person in Home Assistant
+    description: >-
+      Name oder Kennung deiner Person in Home Assistant, zum Beispiel Alex oder person.alex. Bist du nicht zu Hause, schließt die Brücke die Karten auf deinem iPhone und öffnet keine neuen. Leer lassen schaltet das aus.
   local_player_id:
     name: Auszulassender Player
     description: >-
