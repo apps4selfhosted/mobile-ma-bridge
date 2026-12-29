@@ -55,7 +55,7 @@ import presence
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.7.1"
+BRIDGE_VERSION = "0.7.2"
 # Über die Seitenleiste von Home Assistant kommt jede Anfrage von dieser festen
 # Adresse im internen Netz, und Home Assistant hat die Anmeldung geprüft. Port
 # 8090 im Heimnetz hat keine eigene Anmeldung — dort gibt es keine Tasten.
@@ -596,6 +596,9 @@ class Bridge:
         """Beendet, was nicht mehr stehen soll (Regeln: lifetime.py). Nur aus
         `watch`, damit nie zwei Läufe dieselbe Sitzung beenden."""
         ended = False
+        if lifetime.was_out(self.presence.away_since(now), now) and self.session_id not in self.sessions:
+            # Nach der Heimkehr darf sie auch bei demselben Titel wiederkommen.
+            self.last_sent.pop("start", None)
         for sid, info in list(self.sessions.items()):
             pid = info.get("player_id", "")
             reason = lifetime.end_reason(self.offline_since, self.presence.away_since(now), float(info.get("at") or 0),

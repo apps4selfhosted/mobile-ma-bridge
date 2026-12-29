@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.7.2
+
+![Mobile MA – independent, unofficial app for Music Assistant](https://raw.githubusercontent.com/apps4selfhosted/mobile-ma-bridge/main/images/mobile-ma-banner.png)
+
+### Your Music Assistant, everywhere you are: Mobile MA
+
+This bridge is the companion of **Mobile MA**, an independent app for Music Assistant on **iPhone, iPad, Mac, Apple Watch, Apple TV and CarPlay**. You already run the server side. This is what the app adds:
+
+- **A card for every player** on the Lock Screen and in the Dynamic Island: cover, progress and buttons, even when the app is closed. Driven by this bridge (iOS 27, Mobile MA Unlimited).
+- **Wake up to music** on your speakers, started by this bridge even while your iPhone is asleep (Mobile MA 5.3 or later, Unlimited).
+- **Every room in one list.** Group speakers, save multi-room scenes and start music everywhere with one tap.
+- **Away from home without a VPN.** Direct, encrypted WebRTC remote access, no port forwarding.
+- **CarPlay with your whole library:** albums, playlists, podcasts, audiobooks and radio, with voice search.
+- **Apple Watch and Apple TV:** skip, volume and favorites from your wrist, your library on the big screen.
+- **A real Mac app** with sidebar, keyboard shortcuts, widgets and a player in the menu bar.
+- **Endless mix:** start from any track, album, artist or playlist, and the queue keeps filling with similar music.
+- **Sign in with Home Assistant** on iPhone and iPad.
+- **Your library stays on your server.** No account, no third-party tracking. In 13 languages.
+
+**Free on the App Store. Unlimited is a one-time purchase, no subscription, and one purchase covers iPhone, iPad, Mac and Apple TV.**
+
+[![Download on the App Store](https://www.mobile-ma.app/img/appstore-badge-en.svg)](https://apps.apple.com/app/mobile-ma/id6761258120?pt=128697224&ct=HA-Bridge-update&mt=8)
+
+### What's new in the bridge
+
+- **Cards return when you come home.** If the app closed a card while you were out, the bridge now opens it again when you are back and that player is still playing. The Remote Session returns too. This needs your person from Home Assistant in the bridge configuration.
+- **Not too early, not by accident.** The bridge waits about a minute after you arrive, so your iPhone can join your Wi-Fi first. Cards you swiped away stay away unless you were out for at least five minutes.
+
+Unofficial. Mobile MA is an independent app and is not affiliated with Music Assistant or the Open Home Foundation.
+
 ## 0.7.1
 
 ![Mobile MA – independent, unofficial app for Music Assistant](https://raw.githubusercontent.com/apps4selfhosted/mobile-ma-bridge/main/images/mobile-ma-banner.png)

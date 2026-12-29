@@ -12,6 +12,13 @@ OFFLINE_GRACE = 2 * 60.0
 # So lange muss Home Assistant „nicht zu Hause“ melden, damit ein kurzer
 # Aussetzer der Ortung nichts beendet.
 AWAY_GRACE = 60.0
+# So lange nach „zu Hause“ öffnet die Brücke noch nichts: Die Ortung ist oft
+# schneller als das WLAN. Ohne WLAN schließt die App die Karte gleich wieder,
+# und ihr Token erreicht die Brücke nicht.
+HOME_GRACE = 60.0
+# Erst nach so langer Abwesenheit zählt „weggewischt“ nicht mehr. Kürzer wäre
+# auch ein Aussetzer der Ortung zu Hause, und die Karte käme ungebeten zurück.
+OUT_GRACE = 5 * 60.0
 # So lange nach einem eigenen Start-Push gilt ein neues Token als Antwort darauf.
 # Danach hat der Nutzer selbst geöffnet. Die Karte wartet auf „Erlauben“, die
 # Fernsitzung meldet sich sofort.
@@ -37,6 +44,19 @@ def silence_over(since: float, held: bool, now: float) -> bool:
 
 def offline_over(offline_since: float | None, now: float) -> bool:
     return offline_since is not None and now - offline_since > OFFLINE_GRACE
+
+
+def was_out(away_since: float | None, now: float) -> bool:
+    """Lange genug weg, dass nach der Heimkehr alles wiederkommen darf."""
+    return away_since is not None and now - away_since >= OUT_GRACE
+
+
+def forgotten_when_out(started: dict[str, float], with_card: set[str], pushed: set[str], now: float) -> list[str]:
+    """Player, die nach der Heimkehr wieder eine Karte bekommen dürfen. Ihre alte
+    hat die App unterwegs geschlossen, was hier wie weggewischt aussieht.
+    `pushed`: per Push geöffnet, ohne Token. Solange die Antwort noch kommen
+    kann, steht die Karte vielleicht, und eine zweite käme daneben."""
+    return [i for i, at in started.items() if i not in with_card and not (i in pushed and now - at < CARD_ANSWER)]
 
 
 def end_reason(offline_since: float | None, away_since: float | None, opened_at: float,

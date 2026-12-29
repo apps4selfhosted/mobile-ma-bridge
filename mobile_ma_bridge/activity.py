@@ -14,7 +14,8 @@ Gruppen sind ein Player. Je Karte gibt es ein eigenes Update-Token; der Relay
 stellt gezielt an dieses zu (`activity_token`).
 
 Je Player und Wiedergabe-Abschnitt höchstens EIN Start: Wischt der Nutzer die
-Karte weg, kommt sie erst wieder, wenn der Player eine Weile nicht gespielt hat.
+Karte weg, kommt sie erst wieder, wenn der Player eine Weile nicht gespielt hat
+oder der Nutzer unterwegs war.
 """
 from __future__ import annotations
 
@@ -27,7 +28,7 @@ import logging
 import time
 from dataclasses import dataclass
 
-from lifetime import CARD_ANSWER, PAUSE_GRACE, STOP_GRACE, end_reason, is_stopped, opened_at, silence_over
+from lifetime import CARD_ANSWER, PAUSE_GRACE, STOP_GRACE, end_reason, forgotten_when_out, is_stopped, opened_at, silence_over, was_out
 
 log = logging.getLogger("bridge.activity")
 
@@ -286,6 +287,13 @@ class LiveActivity:
                 await self.end(card, reason)
             elif offline is None:
                 await self.keep(card, now)
+        if was_out(away, now):
+            forgotten = forgotten_when_out(self.started, {c.player_id for c in self.cards.values()}, self.pushed, now)
+            for i in forgotten:
+                del self.started[i]
+                self.pushed.discard(i)
+            if forgotten:
+                self.bridge.save_state()
         # Ohne Verbindung ist der Stand der Player von gestern: nichts öffnen.
         if offline is None:
             await self.open(self.candidates(), now, may_start=self.bridge.presence.may_open(now))

@@ -13,7 +13,7 @@ from datetime import datetime
 
 import aiohttp
 
-from lifetime import AWAY_GRACE
+from lifetime import AWAY_GRACE, HOME_GRACE
 
 log = logging.getLogger("bridge.presence")
 
@@ -74,6 +74,7 @@ class Presence:
         self.name = ""
         self.problem = ""              # Schlüssel in `presence_states` oder "denied"
         self.not_home_since: float | None = None
+        self.home_since: float | None = None    # seit der letzten Heimkehr, None: nicht bekannt
         self.seen_at: float | None = None
         self.search_after = 0.0
         self.created = time.time()
@@ -100,11 +101,12 @@ class Presence:
 
     def may_open(self, now: float) -> bool:
         """Darf die Brücke von sich aus etwas öffnen? Schon beim ersten „nicht zu
-        Hause“ nicht mehr: Was in der Bestätigungsminute aufginge, bliebe stehen."""
+        Hause“ nicht mehr: Was in der Bestätigungsminute aufginge, bliebe stehen.
+        Nach der Heimkehr erst, wenn das iPhone im WLAN sein kann."""
         if not self.configured:
             return True
         if self.known(now):
-            return self.not_home_since is None
+            return self.not_home_since is None and (self.home_since is None or now - self.home_since >= HOME_GRACE)
         return self.answered or now - self.created > FIRST_ANSWER
 
     def note(self, state: str | None, now: float, since: float | None = None) -> None:
@@ -113,6 +115,10 @@ class Presence:
             return
         before = self.not_home_since
         if state == "home":
+            if before is not None:
+                self.home_since = now if since is None else since
+            elif self.seen_at is None:
+                self.home_since = since     # Neustart der Brücke kurz nach der Heimkehr
             self.not_home_since = None
         elif self.seen_at is not None and not self.known(now):
             # Zu lange nichts gehört: Was in der Lücke aufging, zählt als vorher.

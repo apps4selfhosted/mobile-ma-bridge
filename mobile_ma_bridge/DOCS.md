@@ -106,8 +106,11 @@ add-on's data folder. There is nothing to copy by hand.
   unused optional configuration options** and enter your person under **Your
   person in Home Assistant**. When Home Assistant reports that you are not
   at home, the bridge closes the cards about a minute later and opens no new
-  ones until you are back. How soon that happens after you leave depends on how
-  quickly Home Assistant notices. The bridge never contacts your iPhone for
+  ones until you are back. About a minute after Home Assistant reports you at
+  home again, players that are still playing get their card back. If you were
+  away for more than five minutes, that includes cards you or the app closed
+  earlier. How soon the bridge reacts depends on how
+  quickly Home Assistant notices that you left or came back. The bridge never contacts your iPhone for
   this, so it costs no battery. If Home Assistant does not answer or does not
   know where you are, the last known answer counts for 30 minutes. After that
   the bridge behaves as if you were at home. With Docker, set `HA_URL`, `HA_TOKEN` and `HA_PERSON`.
