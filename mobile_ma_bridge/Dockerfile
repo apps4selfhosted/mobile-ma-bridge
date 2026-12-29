@@ -10,7 +10,7 @@ ENV PYTHONUNBUFFERED=1 \
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY bridge.py activity.py alarms.py lifetime.py panel.py panel_text.py presence.py ./
+COPY bridge.py activity.py alarms.py ha_language.py lifetime.py panel.py panel_text.py presence.py ./
 COPY www ./www
 
 VOLUME ["/data"]

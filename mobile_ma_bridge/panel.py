@@ -7,8 +7,9 @@ zeigt keine Geheimnisse (kein Token, kein Kanal-Secret) – sie ist wie /healthz
 im Heimnetz offen.
 
 Sprache (#1238): alle Sprachen der App (`panel_text.py`). In Home Assistant
-gilt die Sprache des HA-Profils (die Seite liest sie im Ingress-Rahmen und
-lädt sich mit `?lang=` neu), sonst die des Browsers; Rückfall Englisch.
+gilt, was dort eingestellt ist: Die Brücke liefert die Seite gleich in der Sprache
+von Home Assistant (`ha_language.py`); weicht das Profil des Nutzers ab, lädt die
+Seite sich mit `?lang=` neu. Sonst gilt der Browser; Rückfall Englisch.
 Arabisch läuft von rechts nach links, die Tasten bleiben links nach rechts.
 
 Hell/Dunkel (#1238): In Home Assistant folgt die Seite dem Design des
@@ -152,12 +153,15 @@ def _supported(tag: str) -> str | None:
     return _BY_LOWER.get(base) or _BASE.get(base)
 
 
-def language(accept_language: str | None, wanted: str | None = None) -> str:
+def language(accept_language: str | None, wanted: str | None = None, home: str | None = None) -> str:
     """Sprache der Seite: `wanted` (`?lang=`, von der Seite aus dem HA-Profil
-    gesetzt), sonst die erste unterstützte des Browsers nach Gewicht (q),
-    sonst Englisch."""
+    gesetzt), sonst `home` (Einstellung von Home Assistant, dort heißt Portugal
+    „pt“; ohne passende Übersetzung Englisch). Nur ohne beides zählt der
+    Browser: die erste unterstützte nach Gewicht (q), sonst Englisch."""
     if wanted and wanted in LANGUAGES:
         return wanted
+    if home:
+        return "pt-PT" if home == "pt" else _supported(home) or "en"
     ranked = []
     for pos, part in enumerate((accept_language or "").split(",")):
         tag, _, params = part.partition(";")
@@ -484,10 +488,10 @@ HEAD_SCRIPT = """
   system.addEventListener("change", apply);
   addEventListener("storage", apply);
   setInterval(apply, 1000);
-  // Sprache des HA-Profils; Portugal heißt dort „pt“.
+  // Sprache des HA-Profils; Portugal heißt dort „pt“. Ohne passende Übersetzung Englisch.
   const known = LANGS, wanted = { pt: "pt-PT" }, ha = hass()?.language;
   const code = ha && (wanted[ha] || known.find(c => c.toLowerCase() === ha.toLowerCase())
-                      || known.find(c => c === ha.split("-")[0]));
+                      || known.find(c => c === ha.split("-")[0]) || "en");
   const url = new URL(location.href);
   if (code && code !== root.lang && url.searchParams.get("lang") !== code) {
     url.searchParams.set("lang", code);
@@ -499,6 +503,13 @@ HEAD_SCRIPT = """
 # Holt nur die veränderlichen Blöcke und setzt sie nur bei einer Änderung ein.
 SCRIPT = """
 const seen = {};
+// Beim ersten Abruf steht der Block meist schon genauso auf der Seite: dann nicht
+// austauschen, sonst baut der Browser Cover und Tasten ohne Grund neu auf.
+function shown(box, html) {
+  const fresh = document.createElement("template");
+  fresh.innerHTML = html;
+  return fresh.innerHTML === box.innerHTML;
+}
 async function refresh() {
   if (document.hidden) return;
   try {
@@ -507,8 +518,9 @@ async function refresh() {
     const blocks = await r.json();
     for (const id of ["now", "facts", "alarms"]) {
       if (seen[id] === blocks[id]) continue;
+      const first = !(id in seen), box = document.getElementById(id), old = document.activeElement;
       seen[id] = blocks[id];
-      const box = document.getElementById(id), old = document.activeElement;
+      if (first && shown(box, blocks[id])) continue;
       const key = box.contains(old) ? old.dataset : null;
       box.innerHTML = blocks[id];
       if (key) focusAgain(box, key);

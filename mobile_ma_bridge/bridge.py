@@ -50,11 +50,12 @@ import activity
 import alarms
 import lifetime
 import panel
+import ha_language
 import presence
 
 log = logging.getLogger("bridge")
 
-BRIDGE_VERSION = "0.7.0"
+BRIDGE_VERSION = "0.7.1"
 # Über die Seitenleiste von Home Assistant kommt jede Anfrage von dieser festen
 # Adresse im internen Netz, und Home Assistant hat die Anmeldung geprüft. Port
 # 8090 im Heimnetz hat keine eigene Anmeldung — dort gibt es keine Tasten.
@@ -399,6 +400,7 @@ class Bridge:
         self.last_sent: dict[str, dict] = {}
         self.paused_since: dict[str, float] = {}
         self.held: set[str] = set()      # wie `activity.Card.held`, je Sitzung
+        self.home_language = ha_language.HomeLanguage(presence.SUPERVISOR_URL, os.environ.get("SUPERVISOR_TOKEN", ""))
         self.presence = presence.Presence(HA_PERSON, HA_URL, HA_TOKEN, self.schedule_publish, self.save_state)
         self.session_check = asyncio.Event()     # weckt `watch`
         # Zuletzt per Push gestartete Fernsitzung, deren Token noch aussteht.
@@ -1321,17 +1323,19 @@ class Bridge:
                                  for a in self.alarms.alarms] if controls else None,
                   "now": await self.now_playing() if self.ws is not None else []}
 
-    @staticmethod
-    def panel_language(request: web.Request) -> str:
-        """Sprache der Statusseite: `?lang=` (Sprache des HA-Profils, #1238), sonst der Browser."""
-        return panel.language(request.headers.get("Accept-Language"), request.query.get("lang"))
+    async def panel_language(self, request: web.Request) -> str:
+        """Sprache der Statusseite: `?lang=` (Sprache des HA-Profils, #1238), sonst
+        die Einstellung von Home Assistant, außerhalb davon der Browser."""
+        wanted = request.query.get("lang")
+        home = await self.home_language.get() if request.remote == INGRESS and not wanted else None
+        return panel.language(request.headers.get("Accept-Language"), wanted, home)
 
     async def handle_live(self, request: web.Request) -> web.Response:
-        blocks = panel.live(self.panel_language(request), await self.panel_status(request))
+        blocks = panel.live(await self.panel_language(request), await self.panel_status(request))
         return web.json_response(blocks, headers={"Cache-Control": "no-store"})
 
     async def handle_panel(self, request: web.Request) -> web.Response:
-        body = panel.render(self.panel_language(request), await self.panel_status(request))
+        body = panel.render(await self.panel_language(request), await self.panel_status(request))
         return web.Response(text=body, content_type="text/html", headers={"Cache-Control": "no-store"})
 
     async def handle_asset(self, request: web.Request) -> web.Response:
@@ -1372,7 +1376,7 @@ async def main() -> None:
              panel.APP_STORE.format(ct="HA-Bridge-log"))
     cards = asyncio.create_task(bridge.activity.run())  # Referenz halten
     clock = asyncio.create_task(bridge.alarms.run())     # Wecker (#361)
-    bridge.presence.http = bridge.http
+    bridge.presence.http = bridge.home_language.http = bridge.http
     others = [asyncio.create_task(bridge.watch()), asyncio.create_task(bridge.presence.run())]
     try:
         await bridge.ma_loop()

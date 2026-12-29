@@ -134,7 +134,8 @@ add-on's data folder. There is nothing to copy by hand.
   when you open the page from Home Assistant (**Open Web UI** or the sidebar).
 - **The status page follows Home Assistant.** Opened from Home Assistant, it
   uses the light or dark mode of your Home Assistant profile (Light, Dark, or
-  Auto, which follows your device) and the language of your profile. On port
+  Auto, which follows your device) and the language set in Home Assistant
+  (your profile first), not the language of your phone or browser. On port
   8090 it follows the light or dark mode and the language of your browser. It
   speaks every language of the app: English, German, Spanish, French, Czech,
   Italian, Dutch, Polish, Portuguese (Brazil and Portugal), Swedish, Danish,
